@@ -10,59 +10,111 @@ Existing asset: `~/polymarket_nba.py` — a working Polymarket Gamma API reader 
 
 Working preferences that apply here (from memory): **strict TDD** (red-green-refactor) for all code in Phases 3–4.
 
+**How to read this document:** each phase is a numbered list of tasks. Every task states what to do, where to look or what to produce, and what "done" means. A phase's gate must clear before the next phase commits anything irreversible (money, accounts, live orders). Volatile facts — rate-limit numbers, fee values, program terms — are deliberately written as *things to find*, not answers; anything stated as fact here (URLs, SDK names, the existence of Kalshi's demo env) was true as of writing and gets re-verified in Phase 2.
+
 ---
 
 ## Phase 1 — Legality & Structure Research
 
 **Deliverable:** a written research memo with a go/no-go recommendation and an "individual vs. entity" decision, with every claim cited.
 
-**Method:** run the `deep-research` skill on the questions below, then produce the memo. Flag clearly that this is research to bring to an immigration attorney, not legal advice — the final go/no-go on visa questions needs a professional.
+**Method:** run the `deep-research` skill once per task below (1.1–1.5), each pass producing a cited findings section; then assemble the memo (1.6) and take it to an attorney (1.7). Flag clearly throughout: this is research to bring to an immigration attorney, not legal advice — the final go/no-go on visa questions needs a professional.
 
-Research questions:
+### Tasks
 
-1. **F1 visa + active trading.** Personal investing/trading is generally permitted for F1 holders (like owning stocks). But where is the line between "passive personal trading" and "unauthorized employment" or being "engaged in a trade or business"? Does high-frequency market making — thousands of trades/day, maker-program participation — cross it? What precedent/guidance exists (USCIS, SEVP, tax court "trader vs investor" doctrine)?
-2. **Entity formation on F1.** Can an F1 student own an LLC? (Generally yes — passive ownership is allowed; actively *operating* one is work.) Does routing the bot through an LLC help or hurt the visa analysis? What about post-graduation OPT with a self-owned entity?
-3. **Platform eligibility for visa holders.**
-   - Kalshi: US-person requirement, SSN/ITIN, KYC — do F1 visa holders qualify? Any ToS restrictions on automated/API trading or non-resident aliens?
-   - Polymarket (US): eligibility rules post-US-relaunch, KYC requirements, API trading terms.
-   - Robinhood: F1 holders can generally open accounts with SSN — confirm for event contracts specifically.
-4. **Tax treatment.** How are Kalshi event-contract and Polymarket gains taxed for a nonresident alien? (Section 1256 treatment question for CFTC contracts, 1099 forms, NRA capital-gains rules, state taxes in Illinois.)
-5. **Market-maker program terms.** Kalshi's market-maker/liquidity programs and Polymarket's liquidity rewards — do they impose entity, accreditation, or minimum-capital requirements?
+**1.1 — F1 visa + active trading.**
+*Question:* Personal investing is generally permitted for F1 holders, but where is the line between "passive personal trading" and "unauthorized employment" / being "engaged in a trade or business"? Does high-frequency market making — thousands of trades/day, maker-program participation — cross it?
+*Sources to consult:* 8 CFR 214.2(f) (F1 employment restrictions); USCIS Policy Manual chapters on F1 employment; SEVP guidance and DSO-facing FAQs on passive income; tax-court "trader vs. investor" doctrine (the cases that define "trade or business" for trading activity — e.g., the factors: frequency, continuity, holding period, intent); any published USCIS/SEVP statements or reputable immigration-firm analyses on day trading / algorithmic trading on F1.
+*Feeds memo section:* "Visa analysis — trading as employment."
+*Done when:* the memo can state the governing rule, the factors that distinguish passive from active, and how HF market making maps onto each factor, all with citations.
 
-**Gate:** memo reviewed by Ritvik (and ideally an attorney) → decision: proceed as individual / form entity / defer until OPT. No account signups or capital committed before this gate.
+**1.2 — Entity formation on F1.**
+*Question:* Can an F1 student own an LLC (generally yes — passive ownership is allowed; actively *operating* one is work)? Does routing the bot through an LLC help or hurt the visa analysis? What changes post-graduation on OPT with a self-owned entity (including the OPT "employment related to field of study" requirement)?
+*Sources:* USCIS guidance on F1/OPT self-employment; SEVP OPT policy guidance; immigration-firm analyses of founder-on-F1 structures (passive member vs. manager); Illinois LLC formation basics (cost, annual report, registered agent) for the cost side of the decision matrix.
+*Feeds memo section:* "Entity options."
+*Done when:* the memo has a side-by-side of {trade as individual now, form LLC now, defer to OPT/H1B} with the visa risk, cost, and operational burden of each, cited.
+
+**1.3 — Platform eligibility for visa holders.**
+*Question per venue:*
+- **Kalshi:** US-person / residency requirement, SSN vs. ITIN acceptance, KYC documents required — do F1 visa holders qualify? Any ToS restrictions on automated/API trading, on non-resident aliens, or on market-making specifically?
+- **Polymarket (US):** post-US-relaunch eligibility rules, state availability (Illinois specifically), KYC requirements, API/automated-trading terms.
+- **Robinhood:** F1 holders can generally open brokerage accounts with an SSN — confirm this extends to event contracts.
+*Sources:* each venue's current Terms of Service, eligibility/FAQ pages, and account-opening flows (read, don't sign up); venue support articles on non-citizen accounts.
+*Feeds memo section:* "Platform eligibility."
+*Done when:* per venue: eligible / ineligible / ambiguous, with the ToS clause quoted and dated.
+
+**1.4 — Tax treatment.**
+*Question:* How are Kalshi event-contract and Polymarket gains taxed for a nonresident alien? Specifically: does Section 1256 (60/40 treatment for certain CFTC-regulated contracts) apply to Kalshi event contracts; what 1099s does each venue issue; NRA capital-gains rules (the 183-day rule, effectively-connected-income risk — note this interacts with 1.1's "trade or business" question); Illinois state tax; substantial-presence-test status as an F1 student (exempt individual years).
+*Sources:* IRS Pub 519 (US Tax Guide for Aliens); Section 1256 and its definition of covered contracts; Kalshi's published tax documentation/FAQ; Polymarket tax guidance; reputable tax-practitioner analyses of event-contract taxation.
+*Feeds memo section:* "Tax."
+*Done when:* the memo states the expected tax character and filing obligations for each venue under both "investor" and "trader/ECI" characterizations, cited.
+
+**1.5 — Market-maker program terms.**
+*Question:* Kalshi's market-maker / liquidity-provider programs and Polymarket's liquidity-rewards program — do they impose entity, accreditation, minimum-capital, or application requirements? Does *joining* one strengthen the "this is a business" characterization from 1.1?
+*Sources:* each venue's published MM/LP program pages and terms; any application forms' stated requirements.
+*Feeds memo sections:* "Visa analysis" (business-characterization angle) and "Economics" (handed to Phase 2).
+*Done when:* per program: entry requirements listed, and the memo flags whether program participation changes the 1.1 analysis.
+
+**1.6 — Memo assembly.**
+Fixed template:
+1. Facts (who, visa status, intended activity, venues)
+2. Per-question findings (1.1–1.5), every claim cited with source + date
+3. Risk table: each risk × severity × likelihood × mitigation
+4. Decision matrix: individual now / LLC now / defer to OPT — scored on visa risk, cost, capability
+5. Recommendation (go/no-go + structure)
+6. Open questions that only an attorney can answer
+*Done when:* memo complete, no uncited claims.
+
+**1.7 — Attorney review.**
+Bring the memo to an immigration attorney (Kellogg's international-student office can likely refer one; many offer free initial consults). Questions the attorney must answer — the memo can't: (a) is this activity level defensible as passive on F1, (b) does the LLC structure help or hurt, (c) any SEVIS/DSO disclosure obligations.
+*Done when:* attorney's answers recorded as an addendum to the memo.
+
+**Gate:** memo reviewed by Ritvik (and ideally an attorney) → decision: proceed as individual / form entity / defer until OPT. **No account signups or capital committed before this gate.**
 
 ---
 
 ## Phase 2 — Platform & System Requirements
 
-**Deliverable:** a platform comparison matrix + a written system-requirements doc with a latency budget.
+**Deliverable:** a platform comparison matrix + probe-measurement dataset + a written system-requirements doc with a latency budget and fee-clearance math.
 
-### 2a. Platform research (docs + web)
+### 2a. Platform comparison matrix
 
-For each of Kalshi, Polymarket, Robinhood, compile:
+Build a matrix — rows below × columns {Kalshi, Polymarket, Robinhood} — filled **only from primary sources** (official docs/ToS), each cell carrying a source link and access date.
 
-- **API surface:** REST + WebSocket endpoints, official SDKs (Kalshi's API, Polymarket's CLOB API / `py-clob-client`), FIX availability, demo/sandbox environments (Kalshi has one).
-- **Rate limits & access tiers:** Kalshi's tiered rate limits (basic → advanced → premier and how to qualify), Polymarket CLOB limits, order-per-second and cancel limits — these directly cap a market maker's quote refresh rate.
-- **Market data:** order-book depth channels, tick granularity, snapshot vs delta feeds.
-- **Fees & incentives:** Kalshi's fee formula and maker fees, Polymarket trading costs (fees, gas/relayer model for the CLOB), both venues' maker/liquidity reward programs — this determines whether market making is even profitable at small size.
-- **Order types & mechanics:** limit/post-only support, cancel/replace semantics, self-trade prevention, settlement timing, collateral model (Kalshi USD vs Polymarket USDC on Polygon).
-- **Robinhood specifically:** confirm whether event contracts are Kalshi-routed and whether any trading API exists. Expected outcome: drop it as a separate venue.
+Primary source anchors (verified live as of this writing; re-verify values, not just existence):
+- Kalshi API docs: `https://docs.kalshi.com` — rate limits/tiers at `https://docs.kalshi.com/getting_started/rate_limits`; demo environment: `https://demo-api.kalshi.co/trade-api/v2`
+- Polymarket CLOB docs: `https://docs.polymarket.com/developers/CLOB/introduction`; official SDK: `https://github.com/Polymarket/py-clob-client`. **Caution:** Polymarket cut over to CLOB **V2** in April 2026 with no V1 backward compatibility — confirm current API version and that the SDK version installed targets it.
 
-### 2b. Empirical latency measurement
+Matrix rows (one task each; done = cell filled + sourced):
+1. **Auth model** — Kalshi: API key + request signing (confirm current scheme); Polymarket: API key + wallet-based order signing (EIP-712 via Polygon proxy wallet). What credentials must exist before the first API call?
+2. **API surface** — REST + WebSocket endpoints, official SDKs, FIX availability, demo/sandbox environments.
+3. **Rate limits & tiers** — Kalshi's token-bucket budgets per tier (Basic → Advanced → the earned tiers) and *how to qualify for upgrades*; Polymarket order-rate and connection limits (orders/min, WS connections per IP, subscriptions per connection). Record the numbers with dates — these directly cap quote-refresh rate and are the likely system bottleneck.
+4. **Market data** — order-book depth channels, snapshot vs. delta feeds, tick granularity, documented staleness/heartbeat behavior.
+5. **Order types & mechanics** — limit/post-only support, cancel/replace semantics, self-trade prevention, order expiration/TIF options.
+6. **Fees** — Kalshi's fee formula **worked out numerically at 1¢–99¢ prices** (fees are price-dependent; tabulate, don't summarize); Polymarket trading costs (taker/maker fees, gas/relayer model under the current CLOB version); maker rebates on both.
+7. **Maker / liquidity programs** — entry requirements, quoting obligations, reward mechanics (from 1.5, refreshed).
+8. **Settlement & collateral** — Kalshi USD balances vs. Polymarket USDC-on-Polygon; settlement timing after event resolution; withdrawal friction.
+9. **Robinhood disposition** — confirm event contracts are Kalshi-routed and that no public trading API exists (check developer docs + help center). Expected outcome: **drop as a separate venue**; record the confirmation and close the column.
 
-Write small read-only probe scripts (this is where actual code starts, scratch-quality is fine):
+### 2b. Empirical measurement (first code — scratch-quality is fine, but outputs are schema'd)
 
-- REST round-trip and WebSocket message-arrival latency to each venue from (a) home machine, (b) an AWS us-east-1 box — venues' infra is almost certainly US-East.
-- Order-book update frequency on a few liquid markets (sports, econ data) to see how fast the book actually moves — this calibrates how "HF" the HFT needs to be. Prediction markets move in milliseconds-to-seconds, not microseconds; the doc should state the real latency target, not an equities-derived fantasy number.
+**2b.1 — `probe_rest_latency.py`.** Timestamped REST round-trips (public market-data endpoints only — no auth, no orders) to each venue. ≥1,000 requests per venue per run, ≥3 runs on different days/times, from (a) home machine and (b) an AWS us-east-1 box. Output CSV: `venue, endpoint, run_location, ts_sent, ts_recv, rtt_ms, http_status`. *Done when:* p50/p90/p99 per venue×location tabulated.
 
-### 2c. System requirements doc
+**2b.2 — `probe_ws_book.py`.** Connect to each venue's order-book WebSocket on ~5 liquid markets (sports + econ-data), log message inter-arrival times and book-change magnitude for ≥1 hour per market. Output: `venue, market, ts, msg_type, best_bid, best_ask, depth_change`. *Done when:* we can state how often the book actually moves — this calibrates how "HF" the bot must be. Prediction markets move in milliseconds-to-seconds, not microseconds; the requirements doc must state the *measured* latency target, not an equities-derived fantasy number.
 
-- Language choice (recommendation: Python + `asyncio` for MVP and likely forever — venue rate limits, not language speed, will be the bottleneck; revisit only if measurements say otherwise).
-- Deployment target (local Mac for dev, small AWS us-east-1 instance for live).
-- Data capture: log every book snapshot/trade for replay + backtesting (SQLite or flat Parquet files to start).
-- Latency budget table: market event → book update received → decision → order acked, per venue.
+**2b.3 — `record_books.py` (book-recording harness).** Continuous capture of full book snapshots + trades on ~5 liquid markets per venue to Parquet (or SQLite), designed to run for days unattended (reconnect logic, gap markers). **This dataset is a named dependency of Phase 4.4's backtester** — start recording early and keep it running through Phases 3–4. *Done when:* ≥1 week of clean recordings per venue with documented schema.
 
-**Gate:** venues confirmed (expected: Kalshi + Polymarket), latency budget written, fee math shows market making can clear costs.
+### 2c. System-requirements doc
+
+Template to fill:
+1. **Venue decision** — from 2a: which venues proceed (expected: Kalshi + Polymarket).
+2. **Latency budget table** — per venue: market event → feed message received → decision computed → order acked; fill "received" and "acked" columns from 2b measurements, set targets for the decision column.
+3. **Language & runtime decision record** — recommendation: Python + `asyncio` for MVP and likely forever; venue rate limits, not language speed, will bind. Record the 2b evidence for/against; revisit only if measurements say otherwise.
+4. **Deployment target** — local machine for dev; small AWS us-east-1 instance for live (venues' infra is almost certainly US-East; 2b confirms the location advantage).
+5. **Data capture plan** — 2b.3 harness promoted to a permanent component; retention and storage-size estimate.
+6. **Fee-clearance worksheet** — the go/no-go math: for each venue, using 2a row 6 fees and 2a row 7 rebates, compute the minimum captured spread (in ¢) needed to break even at realistic size and fill-rate assumptions, across the 1¢–99¢ price range. State the numeric threshold: if typical observed spreads on target markets (from 2b.2 data) don't exceed breakeven spread with margin, market making at retail size fails here and the plan stops or pivots.
+
+**Gate:** venues confirmed (expected: Kalshi + Polymarket); latency budget written from measured numbers; fee-clearance worksheet shows market making can clear costs on at least one venue. All three artifacts (matrix, measurements, requirements doc) exist and are sourced.
 
 ---
 
@@ -70,17 +122,36 @@ Write small read-only probe scripts (this is where actual code starts, scratch-q
 
 **Deliverable:** a bot that can, on both Kalshi (demo first, then small real) and Polymarket, **fetch a book, place a limit order, see the fill, hold a position, and close it** — driven from a CLI. No strategy yet; this is pure plumbing.
 
-Structure (new repo, e.g. `~/code/pm-bot`):
+Process: **strict TDD throughout** — red-green-refactor; adapter unit tests against recorded fixtures, then integration tests against Kalshi demo. Milestones in order, each with a done-criterion:
 
-- **`ExchangeAdapter` interface** — one abstraction both venues implement: `get_book()`, `stream_book()`, `place_order()`, `cancel_order()`, `positions()`, `balance()`. This is the load-bearing design decision; the Phase 4 strategy engine only ever talks to this interface.
-- **Kalshi adapter** — against the demo environment first; graduates to production with real API keys.
-- **Polymarket adapter** — market data seeded from the existing `polymarket_nba.py` Gamma logic; trading via the CLOB API (`py-clob-client`), which needs a wallet + USDC on Polygon (small amount, e.g. $50–100).
-- **Safety rails from day one:** hard-coded max position size, max open orders, max orders/minute, and a kill-switch command that cancels everything. These are tested first.
-- **CLI:** `pm-bot book <venue> <market>`, `pm-bot buy/sell`, `pm-bot positions`, `pm-bot flatten`.
+**3.0 — Repo scaffold.** New repo `~/code/pm-bot`: `pyproject.toml`, `pytest`, `src/pm_bot/` layout, `ruff`/`mypy`, `.env`-based secrets (never committed). *Done when:* `pytest` runs green on a trivial test and a `make test` (or equivalent) loop exists.
 
-Process: strict TDD throughout — adapter tests against recorded fixtures, then integration tests against Kalshi demo. Real-money graduation is $50–200 total, only after full lifecycle works in demo, and only after Phase 1's gate cleared it.
+**3.1 — Core models + `ExchangeAdapter` interface.** Venue-agnostic types: `Market`, `Book` (bids/asks as price→size), `Order` (id, market, side, price, size, status), `Fill`, `Position`, `Balance`; prices as integer cents / probability ticks — **no floats for money**. The interface both venues implement:
 
-**Gate:** complete open→fill→close cycle executed with small real money on both venues, safety rails demonstrated (kill switch actually cancels).
+```python
+class ExchangeAdapter(Protocol):
+    async def get_book(self, market_id: str) -> Book: ...
+    async def stream_book(self, market_id: str) -> AsyncIterator[Book]: ...
+    async def place_order(self, order: OrderRequest) -> Order: ...
+    async def cancel_order(self, order_id: str) -> None: ...
+    async def cancel_all(self) -> None: ...
+    async def get_positions(self) -> list[Position]: ...
+    async def get_balance(self) -> Balance: ...
+```
+
+This is the load-bearing design decision; the Phase 4 strategy engine only ever talks to this interface. *Done when:* models + interface are unit-tested (serialization, price arithmetic) and frozen.
+
+**3.2 — Safety rails (built and tested BEFORE any live adapter).** A `RiskGuard` wrapper that every adapter call passes through — no code path can bypass it: hard-coded max position size per market, max total exposure, max open orders, max orders/minute, and a **kill switch** (`flatten`) that cancels all orders and optionally closes positions. *Done when:* tests prove each limit blocks the violating call and the kill switch cancels everything, including under simulated partial-failure (some cancels error).
+
+**3.3 — Kalshi adapter (demo first).** Implement `ExchangeAdapter` against `https://demo-api.kalshi.co/trade-api/v2` (auth per 2a row 1). Unit tests against recorded response fixtures; then a live integration test suite against demo: fetch book → place deep out-of-the-money limit → confirm resting → cancel → place crossing order → confirm fill → close. *Done when:* the full open→fill→close cycle passes repeatedly against demo, and the same code runs against production endpoints behind a config flag (not yet exercised with money).
+
+**3.4 — Polymarket adapter.** Market data seeded from the existing `~/polymarket_nba.py` Gamma-API logic; trading via the CLOB API using `py-clob-client` (confirm the installed version targets the current CLOB version per 2a). Explicit setup sub-steps: (a) create a dedicated wallet, (b) fund with small USDC on Polygon (~$50–100 total, plus a few dollars of POL for gas), (c) set token allowances for the exchange contracts, (d) generate API creds from the wallet. Polymarket has no demo env — its integration tests use tiny real orders at prices that can't fill, then one deliberate small fill. *Done when:* same lifecycle cycle as 3.3 demonstrated with minimal real size.
+
+**3.5 — CLI.** `pm-bot book <venue> <market>`, `pm-bot buy|sell <venue> <market> <price> <size>`, `pm-bot orders`, `pm-bot positions`, `pm-bot flatten [venue]`. Thin layer over the adapters — no logic in the CLI. *Done when:* every Phase 3 acceptance action can be driven from the CLI.
+
+**3.6 — Real-money graduation checklist.** Preconditions, all required: Phase 1 gate cleared with the chosen structure in place; Kalshi demo lifecycle green for a week of repeated runs; risk limits reviewed and set to graduation values (total budget $50–200 across both venues); kill switch drilled. Then execute the acceptance cycle with real money on both venues.
+
+**Gate:** complete open→fill→close cycle executed with small real money on both venues; safety rails demonstrated (kill switch actually cancels, live); test suite green.
 
 ---
 
@@ -88,26 +159,31 @@ Process: strict TDD throughout — adapter tests against recorded fixtures, then
 
 **Deliverable:** an automated market maker quoting both sides on selected markets, running unattended with monitoring.
 
-Build in this order:
+Build in this order — each milestone has acceptance criteria and lands behind the 3.2 risk layer:
 
-1. **Fair-value engine:** per-market fair-price estimate; for events listed on both venues, use the *other* venue's mid as a signal (cross-venue information is the retail-accessible edge).
-2. **Quoting engine:** two-sided quotes around fair value with inventory skew — Avellaneda-Stoikov as the starting framework, simplified for discrete 1¢ tick books.
-3. **Risk layer:** inventory caps per market and global, auto-widen/pull quotes on volatility spikes or stale data (adverse-selection guard — in prediction markets the person hitting your quote often just watched the game), event-time awareness (pull quotes near scheduled news/settlement).
-4. **Replay backtester:** run the strategy against the book recordings from Phase 2/3 before live deployment.
-5. **Speed pass:** persistent WebSocket book state, async cancel/replace pipeline, deploy to us-east-1, measure decision-loop latency against Phase 2 budget. Only optimize what measurements say is slow.
-6. **Ops:** PnL/inventory dashboard, alerting, daily loss limit that halts trading.
+**4.1 — Fair-value engine.** Inputs: own venue's book + the *other* venue's book for cross-listed events (cross-venue information is the retail-accessible edge). Output: per-market fair price + confidence/staleness indicator. *Accepted when:* on recorded data (2b.3), fair-value tracks subsequent mid-price moves better than naive own-mid — measured, not asserted.
 
-**Gate (ongoing):** profitable after fees over a multi-week live sample at small size before any capital scale-up.
+**4.2 — Quoting engine.** Two-sided quotes around fair value with inventory skew — Avellaneda-Stoikov as the starting framework, simplified for discrete 1¢ tick books. Explicit parameters: base half-spread, inventory-skew coefficient, quote size, requote threshold (don't churn cancels for sub-tick fair-value moves — rate limits from 2a are the budget). *Accepted when:* in replay (4.4), quotes respect tick constraints, never cross, skew correctly with inventory, and stay within the venue's measured rate budget.
+
+**4.3 — Risk layer (strategy-level, on top of 3.2).** Named triggers, each individually tested: per-market and global inventory caps; stale-data pull (no book update for N seconds → cancel quotes — in prediction markets the person hitting a stale quote often just watched the game); volatility widen/pull on book-velocity spikes; event-time blackout windows (pull quotes near scheduled news, game end, settlement). *Accepted when:* each trigger fires in replayed scenarios engineered to trip it.
+
+**4.4 — Replay backtester.** Replays 2b.3/Phase 3 recordings through the full 4.1–4.3 stack with a fill model (queue-position-naive is fine to start; be pessimistic). Metrics: PnL after fees (fee formulas from 2a), fill rate, adverse-selection markout (mid-move N seconds after our fills). *Accepted when:* strategy is profitable after fees on recorded data across multiple markets and weeks, and the markout number is understood. **No live deployment before this.**
+
+**4.5 — Speed pass.** Persistent WebSocket book state (no REST polling in the hot path), async cancel/replace pipeline, deploy to AWS us-east-1. Measure the decision loop (feed msg → order sent) against the Phase 2 latency budget. Optimize **only** what measurements say is slow. *Accepted when:* measured loop meets the budget.
+
+**4.6 — Ops.** PnL + inventory dashboard, alerting (fill anomalies, connectivity loss, risk-trigger fires), and a **daily loss limit that automatically halts trading and flattens**. *Accepted when:* halt has been exercised live (deliberately triggered at a tiny threshold).
+
+**Gate (ongoing):** profitable after fees over a multi-week live sample at small size — concretely: ≥3 weeks live, a predefined minimum fill count for significance (set it before starting, e.g. ≥500 fills), PnL after fees > 0 with no single-day blowup exceeding the daily loss limit — **before any capital scale-up.**
 
 ---
 
 ## Verification
 
-- **Phase 1:** memo exists with citations for every claim; the `verify-weekly-report`-style standard — each factual claim traceable to a source; Ritvik signs off on go/no-go.
-- **Phase 2:** probe scripts run and produce real latency numbers; comparison matrix filled from primary sources (official API docs), not blog posts.
-- **Phase 3:** demonstrated live: place → fill → close on Kalshi demo, then real Kalshi + Polymarket with small money; test suite green; kill switch exercised.
-- **Phase 4:** backtest on recorded data first; then live P&L tracking vs. fees over multi-week sample.
+- **Phase 1:** memo exists with a citation for every claim (each factual claim traceable to a source with date); decision matrix filled; attorney addendum recorded; Ritvik signs off on go/no-go.
+- **Phase 2:** matrix cells all filled from primary sources (official docs/ToS, not blog posts) with access dates; probe CSVs/Parquet exist with the schemas above and real numbers; fee-clearance worksheet computes a breakeven spread and compares it to observed spreads.
+- **Phase 3:** test suite green; demonstrated live: place → fill → close on Kalshi demo, then real Kalshi + Polymarket with small money (3.6 checklist); kill switch exercised live.
+- **Phase 4:** backtest (4.4) profitable on recorded data before live; each risk trigger unit-exercised; live P&L after fees tracked over the multi-week sample against the gate's predefined criteria.
 
 ## Immediate next step on approval
 
-Kick off Phase 1: run `deep-research` on the five legality questions and produce the memo. No accounts, no capital, no trading code until its gate clears (Phase 2's read-only research can proceed in parallel since it commits nothing).
+Kick off Phase 1: run `deep-research` passes on tasks 1.1–1.5 and assemble the memo (1.6). No accounts, no capital, no trading code until its gate clears — with two exceptions that commit nothing: Phase 2's read-only doc research (2a) may proceed in parallel, and the 2b probe/recording scripts may run since they touch only public market-data endpoints.
