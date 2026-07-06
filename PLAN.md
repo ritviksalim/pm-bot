@@ -10,7 +10,7 @@ Existing asset: `~/polymarket_nba.py` — a working Polymarket Gamma API reader 
 
 Working preferences that apply here (from memory): **strict TDD** (red-green-refactor) for all code in Phases 3–4.
 
-> **Current focus (updated 2026-07-03):** Phase 2 executes **first**, under its read-only exception — it commits no accounts or capital. Phase 1 is deferred, not dropped: its gate still blocks any signup, funding, or live order. Scope is narrowed to **FIFA World Cup 2026 football match markets, binary win/lose outcomes only** — no other contract types for now. The tournament is live (June 11 – July 19, 2026, knockout stage in progress), which makes this the only window to record real book data on the target contracts; it also means book recording is time-critical. Constraint discovered in execution: the remote dev container's egress policy blocks the venue API hosts (`api.elections.kalshi.com`, `demo-api.kalshi.co`, `gamma-api.polymarket.com`, `clob.polymarket.com`) and WebSockets entirely, so the 2b probes ship as ready-to-run scripts that Ritvik executes from his own machine.
+> **Current focus (updated 2026-07-06):** Venue pair is now **Kalshi + Robinhood** — Polymarket is shelved after Phase 2 research found its US product blocked in Illinois and its international CLOB geoblocked for US IPs (code and research retained, out of scope). Mode: **paper trades only**, via the Phase 2.9 arb-detection trial below; Phase 1 is deferred, not dropped — its gate still blocks any signup, funding, or live order. Scope stays **FIFA World Cup 2026 match markets** (knockout stage live through July 19; the data window is closing). Known constraints: Robinhood has no official event-contracts API (its WC contracts trade on the Rothera exchange; the Agentic Trading MCP beta lists event contracts as "coming soon"), and this remote dev container's egress blocks venue hosts and WebSockets — live feeds and probes run from Ritvik's machine (`probes/README.md`, `arb/README.md`).
 
 **How to read this document:** each phase is a numbered list of tasks. Every task states what to do, where to look or what to produce, and what "done" means. A phase's gate must clear before the next phase commits anything irreversible (money, accounts, live orders). Volatile facts — rate-limit numbers, fee values, program terms — are deliberately written as *things to find*, not answers; anything stated as fact here (URLs, SDK names, the existence of Kalshi's demo env) was true as of writing and gets re-verified in Phase 2.
 
@@ -40,7 +40,7 @@ Working preferences that apply here (from memory): **strict TDD** (red-green-ref
 *Question per venue:*
 - **Kalshi:** US-person / residency requirement, SSN vs. ITIN acceptance, KYC documents required — do F1 visa holders qualify? Any ToS restrictions on automated/API trading, on non-resident aliens, or on market-making specifically?
 - **Polymarket (US):** post-US-relaunch eligibility rules, state availability (Illinois specifically), KYC requirements, API/automated-trading terms.
-- **Robinhood:** F1 holders can generally open brokerage accounts with an SSN — confirm this extends to event contracts.
+- **Robinhood:** F1 holders can generally open brokerage accounts with an SSN — confirm this extends to event contracts. Also: does read-only use of the *unofficial* Robinhood API on one's own account breach the ToS, and with what consequence (account closure risk)? Needed by the Phase 2.9 trial if no public data path exists.
 *Sources:* each venue's current Terms of Service, eligibility/FAQ pages, and account-opening flows (read, don't sign up); venue support articles on non-citizen accounts.
 *Feeds memo section:* "Platform eligibility."
 *Done when:* per venue: eligible / ineligible / ambiguous, with the ToS clause quoted and dated.
@@ -117,6 +117,24 @@ Template to fill:
 6. **Fee-clearance worksheet** — the go/no-go math: for each venue, using 2a row 6 fees and 2a row 7 rebates, compute the minimum captured spread (in ¢) needed to break even at realistic size and fill-rate assumptions, across the 1¢–99¢ price range. State the numeric threshold: if typical observed spreads on target markets (from 2b.2 data) don't exceed breakeven spread with margin, market making at retail size fails here and the plan stops or pivots.
 
 **Gate:** venues confirmed (expected: Kalshi + Polymarket); latency budget written from measured numbers; fee-clearance worksheet shows market making can clear costs on at least one venue. All three artifacts (matrix, measurements, requirements doc) exist and are sourced.
+
+---
+
+## Phase 2.9 — Arb-Detection Paper Trial (Kalshi × Robinhood, World Cup)
+
+**Question it answers:** do net-of-fee arbitrage opportunities actually exist between Kalshi and Robinhood on World Cup match markets — and how big, how often, how long-lived? The answer decides whether Phase 3/4 build toward arbitrage, market making, or both.
+
+**Mode:** paper only. No accounts, no capital, no orders — detection and a simulated ledger. Fully inside the Phase 1 gate.
+
+Components (in `arb/`, strict TDD, all shipped):
+1. **Robinhood data-access spike** — read-only price paths ranked: Robinhood web endpoints → Rothera public data → unofficial account API (Ritvik's decision + Phase 1 ToS question) → manual CSV entry (always works). Findings: `research/phase2/robinhood-data-access.md`.
+2. **Normalized quote model + pairing** with the settlement-kind guard: regulation-time 3-way markets (KXWCGAME-style) never pair with advance binaries (KXWCADVANCE-style) — different underlyings, false arbs otherwise.
+3. **Detector**: cross-venue and intra-venue complete-set locks (long: sum of asks + taker fees < $1; short: sum of bids > $1 + fees), fees per the Phase 2 matrix (Kalshi 0.07 formula; Robinhood probability-weighted `10%·p·(1−p)` + ~1¢/contract exchange fee per side — the conservative reading of conflicting sources, pending `RHD_Fee_Schedule.pdf`); plus non-lock mid-divergence **discrepancy alerts** as the market-making signal.
+4. **Paper ledger** (SQLite): logs every opportunity, books locks at displayed ask (+slippage haircut), settles on real match results, reports P&L and edge distribution.
+
+**Run:** from Ritvik's machine (`python -m arb scan --watch` during live matches; container egress blocks venues). Remaining knockout schedule: QF Jul 9–10, SF Jul 14–15, Final Jul 19.
+
+**Gate:** detector runs through **≥3 knockout matchdays**; report states whether net-of-fee arbs existed (count, edge sizes, persistence) and paper P&L. Outcome feeds the Phase 3/4 strategy choice. If Robinhood prices prove inaccessible programmatically, the manual-CSV spot-check still satisfies this gate at reduced cadence.
 
 ---
 
