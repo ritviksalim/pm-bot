@@ -1,89 +1,95 @@
-# Phase 2.9 — Arb-detection paper trial (Kalshi × Robinhood, World Cup)
+# Phase 2.9 — Kalshi-only arbitrage paper trial (World Cup)
 
-Answers one question: **do net-of-fee arbitrage opportunities exist between
-Kalshi and Robinhood on World Cup match markets?** Paper only — no accounts,
-no capital, no orders.
+Answers one question: **do net-of-fee arbitrage opportunities exist *within*
+Kalshi's World Cup match markets?** Single venue, paper only — no account, no
+capital, no orders. Live public Kalshi market data feeds a detector; "trades"
+are booked in a local SQLite ledger and settled against real match results.
 
-Run from **your machine** (this cloud container's egress blocks venue hosts).
+Run from **your machine** (this cloud container's egress blocks Kalshi).
 Remaining window: QF Jul 9–10, SF Jul 14–15, Final Jul 19.
+
+## What counts as an in-platform arb here
+
+Two lock types, both entirely inside Kalshi:
+
+1. **Complete-set lock** — the legs of one market are separate order books:
+   - `KXWCGAME` (3-way): buy YES on USA + DRAW + FRA; if the asks sum below
+     $1 (net of fees), exactly one pays $1 → locked profit. Mirror: buy NO on
+     all three when their YES bids sum above $1.
+   - `KXWCADVANCE` (binary): the two teams' "to advance" markets are a
+     complete set (exactly one advances) — same logic across the two books.
+2. **Structural lock** — across the two series for the same match: winning in
+   regulation *implies* advancing, so `ADVANCE YES(team)` + `GAME NO(team)`
+   pays ≥ $1 in every branch (win-in-reg 100+0, advance-via-ET/pens 100+100,
+   eliminated 0+100). Fires when the two legs cost < $1 net of fees. The
+   advance-via-penalties branch is the jackpot (both legs pay) — so a booked
+   structural trade's realized P&L is large when a tie goes to penalties and
+   small (~the edge) when it's decided in regulation. Either way ≥ the cost.
 
 ## Setup
 
 ```bash
 cd <this repo>
 python3 -m venv .venv && source .venv/bin/activate
-pip install httpx websockets
+pip install httpx
 ```
-
-## The two feeds
-
-- **Kalshi**: live, automatic — public REST, no account. Discovers `KXWCGAME`
-  (match result, 3-way) and `KXWCADVANCE` (advance, true binary) markets and
-  polls their books.
-- **Robinhood**: see `research/phase2/robinhood-data-access.md` for the data
-  path decision. The always-works fallback is a **manual CSV** you fill from
-  the app while watching a match:
-
-```csv
-date,team_a,team_b,outcome,kind,yes_bid,yes_ask
-2026-07-09,USA,FRA,USA,advance,44,46
-2026-07-09,USA,FRA,FRA,advance,53,55
-2026-07-09,USA,FRA,USA,3way,38,40
-2026-07-09,USA,FRA,DRAW,3way,27,29
-2026-07-09,USA,FRA,FRA,3way,32,34
-```
-
-`kind`: `advance` = settles on who progresses (incl. ET/pens) — Robinhood's
-"To Advance" market; `3way` = settles on the 90-minute result (Draw is an
-outcome, even in knockouts) — Robinhood's "Match Winner". Confirmed: Robinhood
-lists **both** per knockout match, so **enter the kind matching the market you
-priced** — the detector refuses to pair mismatched kinds because they are
-different underlyings. Robinhood displays full country names; use the same
-3-letter codes as Kalshi (USA, BEL, FRA, …) in the CSV so fixtures pair.
-The app shows a single price, not bid/ask — get executable prices from the
-order ticket ("bid if selling, ask if buying") rather than the display price.
-
-Programmatic Robinhood/Rothera feeds: two promising untested paths (legacy
-LedgerX public API; RH web-page JSON) with test commands in
-`research/phase2/robinhood-data-access.md` — if one works, it plugs in behind
-the same feed interface and replaces the CSV.
 
 ## Commands
 
 ```bash
-# one scan against live Kalshi + your manual Robinhood prices
-python -m arb scan --once --rh-csv rh.csv
+# watch live Kalshi WC books, book paper trades on any lock found
+python -m arb scan --watch --interval 30
 
-# continuous during a match (re-reads the CSV every 30s; keep updating it)
-python -m arb scan --watch --interval 30 --rh-csv rh.csv
+# one-shot, or replay a saved CSV offline (see format below)
+python -m arb scan --once
+python -m arb scan --once --kalshi-csv snapshot.csv
 
-# after the match, settle with the real result (winner = team code or DRAW)
-python -m arb settle 2026-07-09 USA FRA --winner USA
+# settle automatically from Kalshi's own market results (read-only API)
+python -m arb settle --auto
 
-# the deliverable: opportunity counts, edge sizes, paper P&L
+# ...or settle a fixture by hand (advancer incl. ET/pens; regulation = 90-min)
+python -m arb settle 2026-07-09 USA FRA --advancer USA --regulation DRAW
+
+# the deliverable
 python -m arb report
 ```
 
-Useful flags: `--min-edge 2` (book only ≥2¢ edges), `--slippage 1`
-(pessimistic fill haircut per leg), `--size 100` (paper contracts per leg),
-`--threshold 3` (mid-divergence alert level), `--db data/paper.db`.
+Flags: `--size 100` (paper contracts/leg), `--slippage 1` (pessimistic fill
+haircut per leg), `--min-edge 2` (only book ≥2¢ edges), `--db data/paper.db`.
 
-## Reading the output
+## Reading the report
 
-- `arb_long` / `arb_short` — a true lock: every outcome covered, edge is
-  **net of taker fees** (Kalshi `ceil(0.07·C·P·(1−P))`; Robinhood
-  `ceil(10%·p·(1−p)·C)` + 1¢/contract exchange fee per side — the higher of
-  two conflicting published readings, i.e. conservative; ~3.5¢/contract at
-  50¢. See `research/phase2/robinhood-data-access.md` §fees).
-- `discrepancy` — venues disagree on the same outcome's mid by ≥ threshold
-  but no executable lock exists. Not arbitrage; it's the market-making /
-  fair-value signal, logged separately.
-- Booked paper trades settle via `arb settle`; a lock's P&L is identical
-  whichever team wins (that's the test that it was a real lock).
+- `opportunities_by_kind` — `arb_long` / `arb_short` (complete-set) and
+  `arb_structural` counts. Zero across a matchday is a real result: Kalshi's
+  own books didn't misprice.
+- `avg_spread_cents` / `min_spread_cents_seen` — spread context from every
+  scan, so "no arbs because books were tight" is distinguishable from "never
+  had data." This is why `scan` logs telemetry even when nothing fires.
+- `total_pnl_cents` — realized paper P&L on settled locks.
 
-## Gate (from PLAN.md Phase 2.9)
+## Offline CSV format (for testing / replay)
 
-Detector runs through ≥3 knockout matchdays → `arb report` states whether
-net-of-fee arbs existed (count, edge distribution, persistence) and the paper
-P&L. That result decides whether Phase 3/4 build toward arb, market making,
-or both.
+```csv
+date,team_a,team_b,outcome,kind,yes_bid,yes_ask
+2026-07-09,USA,FRA,USA,3way,36,38
+2026-07-09,USA,FRA,DRAW,3way,23,25
+2026-07-09,USA,FRA,FRA,3way,28,30
+2026-07-09,USA,FRA,USA,advance,44,46
+```
+`kind`: `3way` (KXWCGAME, regulation) or `advance` (KXWCADVANCE, incl.
+ET/pens); `outcome`: team code or `DRAW`.
+
+## Gate (PLAN.md Phase 2.9)
+
+Runs through ≥3 knockout matchdays → `report` states whether intra-Kalshi
+arbs existed (count, edge distribution, persistence by kind) plus the
+observed-spread context. That decides whether Phase 3/4 pursue arbitrage,
+market making, or both.
+
+## Shelved (not deleted)
+
+Cross-venue work — Robinhood/Rothera (`research/phase2/robinhood-data-access.md`),
+Polymarket, the CSV feed's second-venue use, and the dormant cross-venue
+discrepancy detector — stays in the repo for a future two-venue revival
+(e.g. if Robinhood's Agentic MCP ships event contracts). The single-venue
+detector does not use it.

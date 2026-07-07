@@ -4,6 +4,11 @@ Long lock:  buy YES on every outcome of a complete set; profitable when
             sum(best asks) + taker fees < 100c (exactly one outcome pays 100).
 Short lock: buy NO on every outcome (sell each YES at bid); profitable when
             sum(best bids) > 100c + taker fees on the NO legs.
+Structural: winning in regulation implies advancing, so for any team T
+            buy ADVANCE YES(T) + GAME NO(T); every branch pays >= 100c
+            (win-reg: 100+0, advance via ET/pens: 100+100, out: 0+100).
+            Lock when ask_adv + (100 - bid_game) + fees < 100c. The mirror
+            direction has a zero-payoff branch and is never a lock.
 Discrepancy: same outcome quoted on 2+ venues with mid gap >= threshold but
             no executable lock — logged as signal, never booked as arb.
 
@@ -14,7 +19,7 @@ rounding makes per-contract fees the conservative unit).
 from __future__ import annotations
 
 from arb.fees import taker_fee_cents
-from arb.model import Leg, Opportunity, Quote
+from arb.model import Leg, Opportunity, Quote, SettlementKind
 from arb.pairing import group_quotes
 
 
@@ -23,6 +28,7 @@ def find_opportunities(
     discrepancy_threshold_cents: int = 3,
 ) -> list[Opportunity]:
     opps: list[Opportunity] = []
+    opps.extend(_structural_locks(quotes))
     for (_, kind), group in group_quotes(quotes).items():
         fixture = group[0].fixture
         expected = fixture.expected_outcomes(kind)
@@ -50,6 +56,7 @@ def find_opportunities(
                     side="buy_yes",
                     price_cents=q.yes_ask,
                     fee_cents_per_contract=taker_fee_cents(q.venue, q.yes_ask, 1),
+                    kind=kind.value,
                 )
                 for q in best_ask.values()
             )
@@ -69,6 +76,7 @@ def find_opportunities(
                     side="buy_no",
                     price_cents=100 - q.yes_bid,
                     fee_cents_per_contract=taker_fee_cents(q.venue, 100 - q.yes_bid, 1),
+                    kind=kind.value,
                 )
                 for q in best_bid.values()
             )
@@ -91,8 +99,55 @@ def find_opportunities(
             gap = round(hi.mid - lo.mid)
             if lo.venue != hi.venue and gap >= discrepancy_threshold_cents:
                 legs = (
-                    Leg(lo.venue, lo.market_id, outcome, "buy_yes", lo.yes_ask, 0),
-                    Leg(hi.venue, hi.market_id, outcome, "buy_no", 100 - hi.yes_bid, 0),
+                    Leg(lo.venue, lo.market_id, outcome, "buy_yes", lo.yes_ask, 0, kind.value),
+                    Leg(hi.venue, hi.market_id, outcome, "buy_no", 100 - hi.yes_bid, 0, kind.value),
                 )
                 opps.append(Opportunity("discrepancy", fixture, kind, legs, gap, 0, ts))
+    return opps
+
+
+def _structural_locks(quotes: list[Quote]) -> list[Opportunity]:
+    """ADVANCE YES(T) + GAME NO(T) locks per fixture/team, across whatever
+    venues quote the two series (in practice: within Kalshi)."""
+    opps: list[Opportunity] = []
+    by_fixture: dict[str, list[Quote]] = {}
+    for q in quotes:
+        by_fixture.setdefault(q.fixture.key(), []).append(q)
+
+    for group in by_fixture.values():
+        fixture = group[0].fixture
+        for team in fixture.teams():
+            adv = min(
+                (q for q in group
+                 if q.kind is SettlementKind.ADVANCE_BINARY
+                 and q.outcome == team and q.yes_ask is not None),
+                key=lambda q: q.yes_ask, default=None,
+            )
+            game = max(
+                (q for q in group
+                 if q.kind is SettlementKind.REGULATION_3WAY
+                 and q.outcome == team and q.yes_bid is not None),
+                key=lambda q: q.yes_bid, default=None,
+            )
+            if adv is None or game is None:
+                continue
+            no_price = 100 - game.yes_bid
+            legs = (
+                Leg(adv.venue, adv.market_id, team, "buy_yes", adv.yes_ask,
+                    taker_fee_cents(adv.venue, adv.yes_ask, 1),
+                    SettlementKind.ADVANCE_BINARY.value),
+                Leg(game.venue, game.market_id, team, "buy_no", no_price,
+                    taker_fee_cents(game.venue, no_price, 1),
+                    SettlementKind.REGULATION_3WAY.value),
+            )
+            fees = sum(l.fee_cents_per_contract for l in legs)
+            # Minimum payoff across branches is 100c (win-reg / eliminated);
+            # the advance-via-pens branch pays 200c — pure upside, ignored
+            # for the lock threshold.
+            edge = 100 - (adv.yes_ask + no_price) - fees
+            if edge > 0:
+                opps.append(Opportunity(
+                    "arb_structural", fixture, SettlementKind.ADVANCE_BINARY,
+                    legs, edge, fees, max(adv.ts, game.ts),
+                ))
     return opps

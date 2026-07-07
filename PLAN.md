@@ -10,7 +10,7 @@ Existing asset: `~/polymarket_nba.py` — a working Polymarket Gamma API reader 
 
 Working preferences that apply here (from memory): **strict TDD** (red-green-refactor) for all code in Phases 3–4.
 
-> **Current focus (updated 2026-07-06):** Venue pair is now **Kalshi + Robinhood** — Polymarket is shelved after Phase 2 research found its US product blocked in Illinois and its international CLOB geoblocked for US IPs (code and research retained, out of scope). Mode: **paper trades only**, via the Phase 2.9 arb-detection trial below; Phase 1 is deferred, not dropped — its gate still blocks any signup, funding, or live order. Scope stays **FIFA World Cup 2026 match markets** (knockout stage live through July 19; the data window is closing). Known constraints: Robinhood has no official event-contracts API (its WC contracts trade on the Rothera exchange; the Agentic Trading MCP beta lists event contracts as "coming soon"), and this remote dev container's egress blocks venue hosts and WebSockets — live feeds and probes run from Ritvik's machine (`probes/README.md`, `arb/README.md`).
+> **Current focus (updated 2026-07-07):** Scoped down to a **single venue, Kalshi**, and to **in-platform (intra-Kalshi) arbitrage detection** — no cross-venue anything. Mode: **paper trades via a simulated ledger** (Ritvik's choice — live public Kalshi market data + local SQLite bookkeeping; no account, no demo signup, fully inside the Phase 1 gate). Robinhood and Polymarket are shelved, not deleted (code + research retained for a future two-venue revival). Scope stays **FIFA World Cup 2026 match markets** (knockout stage live through July 19). The detector finds two intra-Kalshi lock types: complete-set locks within a `KXWCGAME` 3-way or `KXWCADVANCE` binary, and structural locks across the two series (advance-YES + game-NO on the same team). This remote dev container's egress blocks Kalshi, so the trial runs from Ritvik's machine (`arb/README.md`).
 
 **How to read this document:** each phase is a numbered list of tasks. Every task states what to do, where to look or what to produce, and what "done" means. A phase's gate must clear before the next phase commits anything irreversible (money, accounts, live orders). Volatile facts — rate-limit numbers, fee values, program terms — are deliberately written as *things to find*, not answers; anything stated as fact here (URLs, SDK names, the existence of Kalshi's demo env) was true as of writing and gets re-verified in Phase 2.
 
@@ -120,21 +120,26 @@ Template to fill:
 
 ---
 
-## Phase 2.9 — Arb-Detection Paper Trial (Kalshi × Robinhood, World Cup)
+## Phase 2.9 — In-Platform Arb-Detection Paper Trial (Kalshi only, World Cup)
 
-**Question it answers:** do net-of-fee arbitrage opportunities actually exist between Kalshi and Robinhood on World Cup match markets — and how big, how often, how long-lived? The answer decides whether Phase 3/4 build toward arbitrage, market making, or both.
+**Question it answers:** do net-of-fee arbitrage opportunities exist *within* Kalshi's own World Cup match markets — how big, how often, how long-lived? The answer decides whether Phase 3/4 build toward arbitrage, market making, or both.
 
-**Mode:** paper only. No accounts, no capital, no orders — detection and a simulated ledger. Fully inside the Phase 1 gate.
+**Mode:** paper only, **simulated ledger** — live public Kalshi market data in, local SQLite bookkeeping out. No account, no capital, no orders. Fully inside the Phase 1 gate.
 
-Components (in `arb/`, strict TDD, all shipped):
-1. **Robinhood data-access spike** — read-only price paths ranked: Robinhood web endpoints → Rothera public data → unofficial account API (Ritvik's decision + Phase 1 ToS question) → manual CSV entry (always works). Findings: `research/phase2/robinhood-data-access.md`.
-2. **Normalized quote model + pairing** with the settlement-kind guard: regulation-time 3-way markets (KXWCGAME-style) never pair with advance binaries (KXWCADVANCE-style) — different underlyings, false arbs otherwise.
-3. **Detector**: cross-venue and intra-venue complete-set locks (long: sum of asks + taker fees < $1; short: sum of bids > $1 + fees), fees per the Phase 2 matrix (Kalshi 0.07 formula; Robinhood probability-weighted `10%·p·(1−p)` + ~1¢/contract exchange fee per side — the conservative reading of conflicting sources, pending `RHD_Fee_Schedule.pdf`); plus non-lock mid-divergence **discrepancy alerts** as the market-making signal.
-4. **Paper ledger** (SQLite): logs every opportunity, books locks at displayed ask (+slippage haircut), settles on real match results, reports P&L and edge distribution.
+**Two intra-Kalshi lock types** (separate order books misprice relative to each other):
+1. **Complete-set lock** — `KXWCGAME` 3-way (USA/DRAW/FRA) or `KXWCADVANCE` binary (the two teams' advance markets): buy YES on every outcome when asks sum < $1 − fees (long); buy NO on every outcome when YES bids sum > $1 + fees (short).
+2. **Structural lock** — across the two series: winning in regulation implies advancing, so `ADVANCE YES(team)` + `GAME NO(team)` pays ≥ $1 in every branch (win-reg 100+0, advance-via-pens 100+100, out 0+100). Fires when the pair costs < $1 − fees. The penalties branch is a jackpot (both legs pay), so a structural trade's realized P&L is large on a tie-then-pens and ~the edge otherwise — always ≥ cost.
 
-**Run:** from Ritvik's machine (`python -m arb scan --watch` during live matches; container egress blocks venues). Remaining knockout schedule: QF Jul 9–10, SF Jul 14–15, Final Jul 19.
+Components (in `arb/`, strict TDD, 37 tests green):
+- **Quote model + pairing** with the settlement-kind guard: regulation 3-way legs never mix with advance binaries when forming a complete set (different underlyings). Kalshi WC discovery reuses `probes/venues.py` (`KXWCGAME`, `KXWCADVANCE`).
+- **Detector** (`arb/detect.py`): the two lock types above; fees via `arb/fees.py` (Kalshi `ceil(0.07·C·P·(1−P))`, maker $0). The cross-venue discrepancy path remains in code but is inert with single-venue data.
+- **Paper ledger** (`arb/paper.py`): logs every opportunity + per-scan spread telemetry (so "no arbs, books were tight" is a reportable answer), books locks at displayed ask (+slippage haircut), settles per-leg by settlement kind. `settle --auto` reads Kalshi's own market results (`arb/results.py`); manual `--advancer/--regulation` is the fallback.
 
-**Gate:** detector runs through **≥3 knockout matchdays**; report states whether net-of-fee arbs existed (count, edge sizes, persistence) and paper P&L. Outcome feeds the Phase 3/4 strategy choice. If Robinhood prices prove inaccessible programmatically, the manual-CSV spot-check still satisfies this gate at reduced cadence.
+**Run:** from Ritvik's machine (`python -m arb scan --watch` during live matches; container egress blocks Kalshi). Remaining knockout schedule: QF Jul 9–10, SF Jul 14–15, Final Jul 19.
+
+**Gate:** detector runs through **≥3 knockout matchdays**; `report` states whether intra-Kalshi arbs existed (count, edge distribution, persistence by kind) plus observed-spread context, and paper P&L. Outcome feeds the Phase 3/4 strategy choice.
+
+**Shelved (retained in repo):** Robinhood/Rothera spike (`research/phase2/robinhood-data-access.md`), Polymarket, and the cross-venue discrepancy detector — revive for a two-venue trial if Robinhood's Agentic MCP ships event contracts.
 
 ---
 

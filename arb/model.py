@@ -67,6 +67,10 @@ class Leg:
     side: str  # "buy_yes" | "buy_no"
     price_cents: int  # per contract, before slippage
     fee_cents_per_contract: int
+    # SettlementKind.value for THIS leg — structural locks span two kinds
+    # (an advance leg + a regulation-time leg on the same fixture), so
+    # settlement resolves per leg, not per trade.
+    kind: str = ""
 
 
 @dataclass(frozen=True)

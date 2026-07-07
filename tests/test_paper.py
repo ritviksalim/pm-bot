@@ -1,4 +1,5 @@
-"""Paper ledger: books legs at ask, settles against real outcomes, reports P&L."""
+"""Paper ledger: books legs at ask, settles against real outcomes, reports P&L.
+Single-venue (Kalshi): a 3-way complete-set lock across KXWCGAME legs."""
 
 from datetime import date
 
@@ -6,14 +7,18 @@ from arb.detect import find_opportunities
 from arb.model import Fixture, Quote, SettlementKind
 from arb.paper import PaperLedger
 
+REG = {SettlementKind.REGULATION_3WAY.value: "USA"}  # default settle result
+
 
 def make_arb_quotes():
+    """Kalshi 3-way with asks summing under $1 net of fees: USA 40 + DRAW 27
+    + BEL 30 = 97; fees ~6c... too tight, use cheaper: 38 + 25 + 30 = 93."""
     fx = Fixture(match_date=date(2026, 7, 6), team_a="USA", team_b="BEL")
-    def q(venue, outcome, bid, ask):
-        return Quote(venue=venue, market_id=f"{venue}:{outcome}", fixture=fx,
-                     outcome=outcome, kind=SettlementKind.ADVANCE_BINARY,
+    def q(outcome, bid, ask):
+        return Quote(venue="kalshi", market_id=f"kalshi:{outcome}", fixture=fx,
+                     outcome=outcome, kind=SettlementKind.REGULATION_3WAY,
                      yes_bid=bid, yes_ask=ask, ts=1000.0)
-    return [q("kalshi", "USA", 60, 62), q("robinhood", "BEL", 28, 30)]
+    return [q("USA", 36, 38), q("DRAW", 23, 25), q("BEL", 28, 30)]
 
 
 def test_ledger_books_and_settles_locked_arb(tmp_path):
@@ -22,14 +27,13 @@ def test_ledger_books_and_settles_locked_arb(tmp_path):
     booked = [ledger.book(o) for o in opps if o.kind == "arb_long"]
     assert len(booked) == 1
 
-    # Cost: (62 + 30) * 100 + per-contract fees; payoff 100 * 100.
-    # Whatever the fees, a locked arb settles profitable with either winner.
-    pnl_usa = ledger.preview_settlement("2026-07-06", ["USA", "BEL"], winner="USA")
-    pnl_bel = ledger.preview_settlement("2026-07-06", ["USA", "BEL"], winner="BEL")
-    assert pnl_usa == pnl_bel  # the whole point of a lock
+    # A locked 3-way arb pays out the same no matter which outcome wins.
+    pnl_usa = ledger.preview_settlement("2026-07-06", ["USA", "BEL"], {"3way": "USA"})
+    pnl_draw = ledger.preview_settlement("2026-07-06", ["USA", "BEL"], {"3way": "DRAW"})
+    assert pnl_usa == pnl_draw  # the whole point of a lock
     assert pnl_usa > 0
 
-    ledger.settle("2026-07-06", ["USA", "BEL"], winner="USA")
+    ledger.settle("2026-07-06", ["USA", "BEL"], {"3way": "USA"})
     rep = ledger.report()
     assert rep["settled_trades"] == 1
     assert rep["open_trades"] == 0
@@ -51,8 +55,8 @@ def test_slippage_haircut_reduces_pnl(tmp_path):
     plain.book(opp)
     haircut.book(opp)
     teams = ["USA", "BEL"]
-    assert (haircut.preview_settlement("2026-07-06", teams, winner="USA")
-            < plain.preview_settlement("2026-07-06", teams, winner="USA"))
+    assert (haircut.preview_settlement("2026-07-06", teams, {"3way": "USA"})
+            < plain.preview_settlement("2026-07-06", teams, {"3way": "USA"}))
 
 
 def test_opportunity_log_records_everything_even_unbooked(tmp_path):
@@ -60,3 +64,12 @@ def test_opportunity_log_records_everything_even_unbooked(tmp_path):
     for o in find_opportunities(make_arb_quotes()):
         ledger.log_opportunity(o)
     assert ledger.report()["opportunities_seen"] >= 1
+
+
+def test_log_scan_records_spread_telemetry(tmp_path):
+    ledger = PaperLedger(tmp_path / "paper.db", size=100)
+    ledger.log_scan(make_arb_quotes())
+    rep = ledger.report()
+    assert rep["scans"] == 1
+    assert rep["avg_two_sided_quotes_per_scan"] == 3
+    assert rep["min_spread_cents_seen"] == 2  # tightest of 2/2/2
