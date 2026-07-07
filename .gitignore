@@ -1,0 +1,5 @@
+# raw probe/recording output stays out of git; summaries are committed deliberately
+data/
+!data/*_summary.csv
+.venv/
+__pycache__/
