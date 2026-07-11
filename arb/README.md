@@ -25,20 +25,86 @@ Two lock types, both entirely inside Kalshi:
    advance-via-penalties branch is the jackpot (both legs pay) — so a booked
    structural trade's realized P&L is large when a tie goes to penalties and
    small (~the edge) when it's decided in regulation. Either way ≥ the cost.
+3. **Upper-bound structural lock** (`arb_structural_ub`) — the other side of
+   the constraint `P(win reg) ≤ P(advance) ≤ P(win reg) + P(tie)`: when the
+   advance market gets too *expensive*, buy `GAME YES(team)` + `TIE` +
+   `ADVANCE NO(team)`. Branches pay 100 / 100 / 200 / 100 (the jackpot is
+   tie-then-the-OTHER-team-advances).
+
+Plus one measured **signal** (never booked as an arb — it carries leg risk):
+
+4. **Maker-legged near-lock** (`maker_near_lock`) — a long set that misses at
+   taker prices but locks if ONE leg rests at bid+1 with Kalshi's $0 maker
+   fee. The ledger tracks each as a resting *trial*: it "fills" when the
+   market later trades down to the rest price (proxy: best ask ≤ rest price),
+   recording the completion cost of the other legs at that moment. The report's
+   fill rate + realized-vs-theoretical edge measure whether patient maker
+   pricing is real alpha here — the empirical on-ramp to Phase 4.
+
+**Depth-aware sizing:** with the WebSocket feed, every lock carries the
+executable size at the quoted levels (min across legs); paper trades book
+`min(--size, executable)`. REST/CSV feeds have no depth → paper size, as before.
+**Persistence:** the report shows per-kind episode counts and lifetimes
+(median/max seconds a lock stayed visible) — a 0s flash is probably
+unfillable; a long-lived lock is real.
 
 ## Setup
 
 ```bash
 cd <this repo>
 python3 -m venv .venv && source .venv/bin/activate
-pip install httpx
+pip install httpx cryptography websockets
 ```
+
+### Optional: WebSocket mode (API key, still read-only)
+
+REST polling (`--watch`) snapshots books every N seconds and misses locks
+that appear and vanish in between. With a Kalshi API key, `scan --ws`
+streams every book change in real time. No orders are ever sent; the key is
+used only to authenticate the market-data WebSocket. The free Basic tier
+(200 reads/sec) is far more than this needs — no premium tier required.
+
+1. Create a Kalshi account, then at `kalshi.com/account/profile` → API Keys
+   → Create New API Key. Save the private key immediately (shown once).
+2. Store the key and set credentials in `.env` at the repo root
+   (gitignored, as is `*.pem`):
+
+```bash
+# .env
+KALSHI_API_KEY_ID=<your key id>
+KALSHI_PRIVATE_KEY_PATH=kalshi-key.pem
+```
+
+### Optional: ForecastEx (IBKR) cross-venue detection
+
+`scan --forecastex` merges ForecastEx WC quotes into every evaluation,
+activating the cross-venue detectors (discrepancy alerts + cross-venue
+complete-set/structural locks). ForecastEx fees are $0.01/contract flat —
+cheapest exactly where Kalshi's fee curve peaks, so cross-venue locks clear
+fees more easily than intra-Kalshi ones. Read-only; no orders.
+
+Needs an IBKR account (no capital required) — there is no public ForecastEx
+data feed:
+1. Open/log into IBKR, apply for Forecast Contracts trading permission.
+2. Install IB Gateway, log in, enable API access
+   (Configure → Settings → API → Enable ActiveX and Socket Clients;
+   default port 4001 live / 4002 paper).
+3. `pip install ib_async`, then `python -m arb scan --ws --forecastex`.
+
+Contract discovery matches FORECASTX descriptions against fixtures already
+tracked on Kalshi (same match + date only); unmatched contracts are logged,
+never guessed. **Verify the matcher against live contract descriptions on
+first connect** — the shapes in `arb/forecastex_feed.py` follow public
+ForecastTrader listings and may need a tweak.
 
 ## Commands
 
 ```bash
 # watch live Kalshi WC books, book paper trades on any lock found
 python -m arb scan --watch --interval 30
+
+# same, but streaming every book change over WebSocket (needs .env creds)
+python -m arb scan --ws
 
 # one-shot, or replay a saved CSV offline (see format below)
 python -m arb scan --once

@@ -45,10 +45,20 @@ def robinhood_fee_cents(price_cents: int, count: int, gold: bool = False,
     return commission + exchange_fee_cents_per_contract * count
 
 
+def forecastex_fee_cents(price_cents: int, count: int) -> int:
+    """ForecastEx (IBKR): $0.01/contract embedded in the spread — YES + NO
+    asks sum to $1.01 (interactivebrokers.com/en/pricing/commissions-events.php,
+    accessed 2026-07-07). Price-flat, so cheapest at mid prices where Kalshi's
+    0.07*P*(1-P) formula peaks."""
+    _check_price(price_cents)
+    return count
+
+
 # Taker-fee dispatch by venue label used in Quote.venue.
 _TAKER = {
     "kalshi": kalshi_taker_fee_cents,
     "robinhood": robinhood_fee_cents,
+    "forecastex": forecastex_fee_cents,
 }
 
 

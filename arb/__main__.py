@@ -28,24 +28,81 @@ def _gather(args) -> list:
     return args._kalshi_feed.get_quotes()
 
 
+_FX_POLL_SECONDS = 5.0  # IB Gateway snapshot cadence; reqTickers is not free
+
+
+def _forecastex_quotes(args, kalshi_quotes) -> list:
+    """Merge-in ForecastEx quotes (cross-venue detection). Lazy: the feed
+    connects to IB Gateway on first use, pairing only fixtures Kalshi already
+    tracks; quotes are polled at most every _FX_POLL_SECONDS."""
+    if not getattr(args, "forecastex", False):
+        return []
+    if not hasattr(args, "_fx_feed"):
+        from arb.forecastex_feed import ForecastExFeed
+        fixtures = {(q.fixture.team_a, q.fixture.team_b): q.fixture.match_date
+                    for q in kalshi_quotes}
+        args._fx_feed = ForecastExFeed(fixtures)
+        args._fx_cache, args._fx_at = [], 0.0
+    if time.time() - args._fx_at >= _FX_POLL_SECONDS:
+        args._fx_cache, args._fx_at = args._fx_feed.get_quotes(), time.time()
+    return args._fx_cache
+
+
+def _evaluate(quotes, ledger, args, quiet: bool = False) -> None:
+    ledger.log_scan(quotes)
+    opps = find_opportunities(quotes, discrepancy_threshold_cents=args.threshold)
+    for opp in opps:
+        ledger.log_opportunity(opp)
+        line = (f"{opp.kind} {opp.fixture.key()} [{opp.settlement.value}] "
+                f"edge={opp.edge_cents}c fees={opp.fees_cents}c :: "
+                + " + ".join(f"{l.side}@{l.price_cents}c {l.outcome}[{l.kind}]"
+                             for l in opp.legs))
+        if opp.kind.startswith("arb") and opp.edge_cents >= args.min_edge:
+            trade_id = ledger.book(opp)
+            line += f"  -> booked paper trade #{trade_id}" if trade_id else "  (already held)"
+        elif opp.kind == "maker_near_lock":
+            trial_id = ledger.open_maker_trial(opp)
+            line += (f"  -> resting maker trial #{trial_id}" if trial_id
+                     else "  (trial already resting)")
+        print(line)
+    filled = ledger.update_maker_trials(quotes)
+    if filled:
+        print(f"maker trial fill: {filled} resting leg(s) traded through")
+    if not opps and not quiet:
+        print(f"no opportunities across {len(quotes)} quotes")
+
+
+def _scan_ws(args, ledger) -> None:
+    """Stream books over the authenticated WS; evaluate on every change."""
+    import asyncio
+
+    from arb.kalshi_auth import KalshiSigner, load_credentials
+    from arb.kalshi_ws import stream_quotes
+    from probes.venues import KALSHI_PROD, discover_wc_markets_kalshi
+    from arb.pairing import parse_kalshi_ticker
+
+    signer = KalshiSigner(*load_credentials())
+    tickers = [m.market_id for m in discover_wc_markets_kalshi(KALSHI_PROD)
+               if parse_kalshi_ticker(m.market_id)]
+    if not tickers:
+        raise SystemExit("no live WC markets discovered")
+    print(f"streaming {len(tickers)} markets over WebSocket (ctrl-C to stop)")
+
+    def on_books(books):
+        quotes = books.quotes()
+        _evaluate(quotes + _forecastex_quotes(args, quotes), ledger, args, quiet=True)
+
+    asyncio.run(stream_quotes(tickers, signer, on_books))
+
+
 def cmd_scan(args) -> None:
     ledger = PaperLedger(args.db, size=args.size, slippage_cents=args.slippage)
+    if args.ws:
+        _scan_ws(args, ledger)
+        return
     while True:
         quotes = _gather(args)
-        ledger.log_scan(quotes)
-        opps = find_opportunities(quotes, discrepancy_threshold_cents=args.threshold)
-        for opp in opps:
-            ledger.log_opportunity(opp)
-            line = (f"{opp.kind} {opp.fixture.key()} [{opp.settlement.value}] "
-                    f"edge={opp.edge_cents}c fees={opp.fees_cents}c :: "
-                    + " + ".join(f"{l.side}@{l.price_cents}c {l.outcome}[{l.kind}]"
-                                 for l in opp.legs))
-            if opp.kind.startswith("arb") and opp.edge_cents >= args.min_edge:
-                trade_id = ledger.book(opp)
-                line += f"  -> booked paper trade #{trade_id}" if trade_id else "  (already held)"
-            print(line)
-        if not opps:
-            print(f"no opportunities across {len(quotes)} quotes")
+        _evaluate(quotes + _forecastex_quotes(args, quotes), ledger, args)
         if args.once:
             break
         time.sleep(args.interval)
@@ -90,8 +147,15 @@ def main() -> None:
     g = scan.add_mutually_exclusive_group(required=True)
     g.add_argument("--once", action="store_true")
     g.add_argument("--watch", action="store_true")
+    g.add_argument("--ws", action="store_true",
+                   help="stream books over authenticated WebSocket (needs API key; "
+                        "still read-only) and evaluate on every book change")
     scan.add_argument("--interval", type=int, default=30, help="seconds between scans")
     scan.add_argument("--kalshi-csv", help="CSV instead of live Kalshi feed")
+    scan.add_argument("--forecastex", action="store_true",
+                      help="also poll ForecastEx (IBKR) via IB Gateway and run"
+                           " cross-venue detection (read-only; needs Gateway"
+                           " running with API enabled)")
     scan.add_argument("--size", type=int, default=100, help="paper contracts per leg")
     scan.add_argument("--slippage", type=int, default=0, help="cents added per leg")
     scan.add_argument("--min-edge", type=int, default=1, help="min cents edge to book")

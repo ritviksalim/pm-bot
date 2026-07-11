@@ -51,6 +51,11 @@ class Quote:
     yes_bid: int | None  # cents; None when the side is empty/unknown
     yes_ask: int | None
     ts: float
+    # Contracts available at the best level; None when the feed has no depth
+    # (CSV/REST top-of-book). yes_ask_qty is the size of the best NO bid that
+    # implies the ask.
+    yes_bid_qty: float | None = None
+    yes_ask_qty: float | None = None
 
     @property
     def mid(self) -> float | None:
@@ -71,6 +76,9 @@ class Leg:
     # (an advance leg + a regulation-time leg on the same fixture), so
     # settlement resolves per leg, not per trade.
     kind: str = ""
+    # "maker_rest" on the leg of a maker_near_lock that rests inside the
+    # spread (fee $0, fill not guaranteed); "" for plain taker legs.
+    role: str = ""
 
 
 @dataclass(frozen=True)
@@ -82,6 +90,9 @@ class Opportunity:
     edge_cents: int  # per contract, net of fees (discrepancy: mid gap, gross)
     fees_cents: int  # per contract, total across legs
     ts: float
+    # Contracts executable at the quoted best levels (min across legs);
+    # None when any leg's feed carries no depth.
+    max_size: int | None = None
 
     def dedupe_key(self) -> str:
         legs = ",".join(f"{l.venue}:{l.outcome}:{l.side}" for l in sorted(

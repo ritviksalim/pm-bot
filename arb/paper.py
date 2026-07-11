@@ -4,10 +4,12 @@ real match results, report P&L. No venue interaction whatsoever."""
 from __future__ import annotations
 
 import json
+import statistics
 import time
 from pathlib import Path
 import sqlite3
 
+from arb.fees import taker_fee_cents
 from arb.model import Opportunity
 
 
@@ -19,13 +21,20 @@ class PaperLedger:
     def __init__(self, path: Path | str, size: int = 100, slippage_cents: int = 0):
         self.size = size
         self.slippage_cents = slippage_cents
+        if str(path) != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path)
         self.db.execute("PRAGMA journal_mode=WAL")
+        # WAL + NORMAL: commits skip the per-commit WAL fsync (it happens at
+        # checkpoints instead). Writes stay atomic and app-crash-safe; profiling
+        # showed the fsync was ~85% of the per-scan ledger cost.
+        self.db.execute("PRAGMA synchronous=NORMAL")
         self.db.executescript(
             """
             CREATE TABLE IF NOT EXISTS opportunities (
                 id INTEGER PRIMARY KEY, ts REAL, kind TEXT, fixture TEXT,
-                settlement TEXT, edge_cents INTEGER, fees_cents INTEGER, legs TEXT);
+                settlement TEXT, edge_cents INTEGER, fees_cents INTEGER, legs TEXT,
+                dedupe_key TEXT, max_size INTEGER);
             CREATE TABLE IF NOT EXISTS trades (
                 id INTEGER PRIMARY KEY, booked_ts REAL, dedupe_key TEXT,
                 fixture TEXT, settlement TEXT, kind TEXT, size INTEGER,
@@ -36,17 +45,32 @@ class PaperLedger:
             CREATE TABLE IF NOT EXISTS scans (
                 id INTEGER PRIMARY KEY, ts REAL, n_quotes INTEGER,
                 n_two_sided INTEGER, avg_spread_cents REAL, min_spread_cents INTEGER);
+            CREATE TABLE IF NOT EXISTS maker_trials (
+                id INTEGER PRIMARY KEY, created_ts REAL, dedupe_key TEXT,
+                fixture TEXT, rest_market TEXT, rest_outcome TEXT,
+                rest_price_cents INTEGER, other_legs TEXT,
+                theoretical_edge_cents INTEGER,
+                status TEXT DEFAULT 'resting',  -- resting | filled | expired
+                filled_ts REAL, realized_edge_cents INTEGER);
             """
         )
+        # Columns added after first deploy; ALTER is a no-op error on new DBs.
+        for ddl in ("ALTER TABLE opportunities ADD COLUMN dedupe_key TEXT",
+                    "ALTER TABLE opportunities ADD COLUMN max_size INTEGER"):
+            try:
+                self.db.execute(ddl)
+            except sqlite3.OperationalError:
+                pass
 
     # -- recording ---------------------------------------------------------
 
     def log_opportunity(self, opp: Opportunity) -> None:
         self.db.execute(
             "INSERT INTO opportunities (ts, kind, fixture, settlement, edge_cents,"
-            " fees_cents, legs) VALUES (?,?,?,?,?,?,?)",
+            " fees_cents, legs, dedupe_key, max_size) VALUES (?,?,?,?,?,?,?,?,?)",
             (opp.ts, opp.kind, opp.fixture.key(), opp.settlement.value,
-             opp.edge_cents, opp.fees_cents, json.dumps([l.__dict__ for l in opp.legs])),
+             opp.edge_cents, opp.fees_cents, json.dumps([l.__dict__ for l in opp.legs]),
+             opp.dedupe_key(), opp.max_size),
         )
         self.db.commit()
 
@@ -61,11 +85,13 @@ class PaperLedger:
         ).fetchone()
         if open_same:
             return None
+        # Depth-aware sizing: never book more than the quoted levels can fill.
+        size = self.size if opp.max_size is None else min(self.size, opp.max_size)
         cur = self.db.execute(
             "INSERT INTO trades (booked_ts, dedupe_key, fixture, settlement, kind,"
             " size, slippage_cents, legs) VALUES (?,?,?,?,?,?,?,?)",
             (time.time(), key, opp.fixture.key(), opp.settlement.value, opp.kind,
-             self.size, self.slippage_cents,
+             size, self.slippage_cents,
              json.dumps([l.__dict__ for l in opp.legs])),
         )
         self.db.commit()
@@ -84,6 +110,83 @@ class PaperLedger:
              min(spreads, default=None)),
         )
         self.db.commit()
+
+    # -- maker trials (D: measure the maker-legged near-lock pool) ----------
+    # A trial "rests" one leg at its detection price; it fills when the
+    # market later trades down to that price (proxy: best ask <= rest price)
+    # and the realized edge is computed from the OTHER legs' asks at fill
+    # time — leg risk made visible. Unfilled trials expire at settlement.
+
+    def open_maker_trial(self, opp: Opportunity) -> int | None:
+        if opp.kind != "maker_near_lock":
+            return None
+        key = opp.dedupe_key()
+        if self.db.execute("SELECT 1 FROM maker_trials WHERE dedupe_key=?"
+                           " AND status='resting'", (key,)).fetchone():
+            return None
+        rest = next(l for l in opp.legs if l.role == "maker_rest")
+        others = [l.__dict__ for l in opp.legs if l.role != "maker_rest"]
+        cur = self.db.execute(
+            "INSERT INTO maker_trials (created_ts, dedupe_key, fixture,"
+            " rest_market, rest_outcome, rest_price_cents, other_legs,"
+            " theoretical_edge_cents) VALUES (?,?,?,?,?,?,?,?)",
+            (opp.ts, key, opp.fixture.key(), rest.market_id, rest.outcome,
+             rest.price_cents, json.dumps(others), opp.edge_cents),
+        )
+        self.db.commit()
+        return cur.lastrowid
+
+    def update_maker_trials(self, quotes) -> int:
+        """Check resting trials against current quotes; returns fills."""
+        by_market = {q.market_id: q for q in quotes}
+        filled = 0
+        rows = self.db.execute(
+            "SELECT id, rest_market, rest_price_cents, other_legs"
+            " FROM maker_trials WHERE status='resting'").fetchall()
+        for trial_id, rest_market, rest_price, other_legs in rows:
+            rest_q = by_market.get(rest_market)
+            if rest_q is None or rest_q.yes_ask is None or rest_q.yes_ask > rest_price:
+                continue
+            realized = None
+            completion = [by_market.get(l["market_id"])
+                          for l in json.loads(other_legs)]
+            if all(q is not None and q.yes_ask is not None for q in completion):
+                realized = (100 - rest_price
+                            - sum(q.yes_ask for q in completion)
+                            - sum(taker_fee_cents(q.venue, q.yes_ask, 1)
+                                  for q in completion))
+            self.db.execute(
+                "UPDATE maker_trials SET status='filled', filled_ts=?,"
+                " realized_edge_cents=? WHERE id=?",
+                (time.time(), realized, trial_id),
+            )
+            filled += 1
+        if filled:
+            self.db.commit()
+        return filled
+
+    def _expire_maker_trials(self, fixture_key: str) -> None:
+        self.db.execute(
+            "UPDATE maker_trials SET status='expired'"
+            " WHERE fixture=? AND status='resting'", (fixture_key,))
+
+    def _maker_report(self) -> dict:
+        rows = self.db.execute(
+            "SELECT status, theoretical_edge_cents, realized_edge_cents"
+            " FROM maker_trials").fetchall()
+        filled = [r for r in rows if r[0] == "filled"]
+        realized = [r[2] for r in filled if r[2] is not None]
+        return {
+            "trials": len(rows),
+            "filled": len(filled),
+            "expired": sum(1 for r in rows if r[0] == "expired"),
+            "resting": sum(1 for r in rows if r[0] == "resting"),
+            "fill_rate": round(len(filled) / len(rows), 3) if rows else None,
+            "avg_theoretical_edge_cents":
+                round(statistics.fmean(r[1] for r in rows), 2) if rows else None,
+            "avg_realized_edge_cents":
+                round(statistics.fmean(realized), 2) if realized else None,
+        }
 
     # -- settlement --------------------------------------------------------
     # winners maps SettlementKind.value -> winning outcome for that kind,
@@ -132,6 +235,7 @@ class PaperLedger:
                 "UPDATE trades SET status='settled', winner=?, pnl_cents=? WHERE id=?",
                 (json.dumps(winners), pnl, trade_id),
             )
+        self._expire_maker_trials(key)
         self.db.commit()
         return len(rows)
 
@@ -141,9 +245,10 @@ class PaperLedger:
         A trade settles only when EVERY leg's market has a result."""
         settled = 0
         rows = self.db.execute(
-            "SELECT id, legs, size, slippage_cents FROM trades WHERE status='open'"
+            "SELECT id, legs, size, slippage_cents, fixture FROM trades"
+            " WHERE status='open'"
         ).fetchall()
-        for trade_id, legs_json, size, slip in rows:
+        for trade_id, legs_json, size, slip, fixture_key in rows:
             legs = json.loads(legs_json)
             results = [fetch_result(leg["market_id"]) for leg in legs]
             if any(r not in ("yes", "no") for r in results):
@@ -156,11 +261,36 @@ class PaperLedger:
                 "UPDATE trades SET status='settled', winner='auto', pnl_cents=? WHERE id=?",
                 (pnl, trade_id),
             )
+            self._expire_maker_trials(fixture_key)
             settled += 1
         self.db.commit()
         return settled
 
     # -- reporting ---------------------------------------------------------
+
+    _EPISODE_GAP_S = 30.0  # same key seen again after this gap = new episode
+
+    def _persistence_by_kind(self) -> dict:
+        """Lifetime of each distinct opportunity: how long a lock stayed
+        observable. A one-tick flash (lifetime 0) is likely unfillable; a
+        long-lived lock is real, executable alpha."""
+        rows = self.db.execute(
+            "SELECT kind, dedupe_key, ts FROM opportunities"
+            " WHERE dedupe_key IS NOT NULL ORDER BY dedupe_key, ts").fetchall()
+        lifetimes: dict[str, list[float]] = {}
+        prev_key, prev_kind, start, last = None, None, 0.0, 0.0
+        for kind, key, ts in rows:
+            if key != prev_key or ts - last > self._EPISODE_GAP_S:
+                if prev_key is not None:
+                    lifetimes.setdefault(prev_kind, []).append(last - start)
+                start = ts
+            prev_key, prev_kind, last = key, kind, ts
+        if prev_key is not None:
+            lifetimes.setdefault(prev_kind, []).append(last - start)
+        return {kind: {"episodes": len(v),
+                       "median_lifetime_s": round(statistics.median(v), 2),
+                       "max_lifetime_s": round(max(v), 2)}
+                for kind, v in lifetimes.items()}
 
     def report(self) -> dict:
         one = lambda sql, *p: self.db.execute(sql, p).fetchone()[0]
@@ -178,6 +308,8 @@ class PaperLedger:
             "settled_trades": one("SELECT COUNT(*) FROM trades WHERE status='settled'"),
             "total_pnl_cents": one(
                 "SELECT COALESCE(SUM(pnl_cents),0) FROM trades WHERE status='settled'"),
+            "persistence_by_kind": self._persistence_by_kind(),
+            "maker_trials": self._maker_report(),
             "scans": one("SELECT COUNT(*) FROM scans"),
             "avg_two_sided_quotes_per_scan": one(
                 "SELECT COALESCE(AVG(n_two_sided),0) FROM scans"),

@@ -11,7 +11,8 @@ from arb.model import Fixture, Quote, SettlementKind
 
 
 def q(outcome, bid, ask, kind=SettlementKind.ADVANCE_BINARY,
-      team_a="USA", team_b="BEL", d=date(2026, 7, 6)):
+      team_a="USA", team_b="BEL", d=date(2026, 7, 6),
+      bid_qty=None, ask_qty=None):
     return Quote(
         venue="kalshi",
         market_id=f"kalshi:{kind.value}:{outcome}",
@@ -21,6 +22,8 @@ def q(outcome, bid, ask, kind=SettlementKind.ADVANCE_BINARY,
         yes_bid=bid,
         yes_ask=ask,
         ts=0.0,
+        yes_bid_qty=bid_qty,
+        yes_ask_qty=ask_qty,
     )
 
 
@@ -76,3 +79,22 @@ def test_short_side_arb_when_bids_sum_over_one_dollar():
 def test_quotes_with_missing_sides_are_skipped():
     quotes = [q("USA", None, None), q("BEL", 31, 33)]
     assert [o for o in find_opportunities(quotes) if o.kind.startswith("arb")] == []
+
+
+def test_lock_max_size_is_min_across_legs():
+    # Long lock legs consume asks: executable size = min ask qty, floored.
+    quotes = [q("USA", 60, 62, ask_qty=250.0), q("BEL", 31, 33, ask_qty=80.5)]
+    (opp,) = [o for o in find_opportunities(quotes) if o.kind == "arb_long"]
+    assert opp.max_size == 80
+
+
+def test_short_lock_max_size_uses_bid_quantities():
+    quotes = [q("USA", 68, 70, bid_qty=40.0), q("BEL", 42, 44, bid_qty=120.0)]
+    (opp,) = [o for o in find_opportunities(quotes) if o.kind == "arb_short"]
+    assert opp.max_size == 40
+
+
+def test_max_size_none_when_any_leg_depth_unknown():
+    quotes = [q("USA", 60, 62, ask_qty=250.0), q("BEL", 31, 33)]  # BEL no depth
+    (opp,) = [o for o in find_opportunities(quotes) if o.kind == "arb_long"]
+    assert opp.max_size is None

@@ -124,11 +124,13 @@ Template to fill:
 
 **Question it answers:** do net-of-fee arbitrage opportunities exist *within* Kalshi's own World Cup match markets — how big, how often, how long-lived? The answer decides whether Phase 3/4 build toward arbitrage, market making, or both.
 
-**Mode:** paper only, **simulated ledger** — live public Kalshi market data in, local SQLite bookkeeping out. No account, no capital, no orders. Fully inside the Phase 1 gate.
+**Mode:** paper only, **simulated ledger** — live Kalshi market data in, local SQLite bookkeeping out. No capital, no orders. *Gate relaxation (Ritvik, 2026-07-06):* a Kalshi account + API key is permitted for **read-only** market-data access (`scan --ws` streams the order-book WebSocket, which requires auth); order placement stays behind the Phase 1 gate.
 
-**Two intra-Kalshi lock types** (separate order books misprice relative to each other):
+**Three intra-Kalshi lock types + one measured signal** (separate order books misprice relative to each other):
 1. **Complete-set lock** — `KXWCGAME` 3-way (USA/DRAW/FRA) or `KXWCADVANCE` binary (the two teams' advance markets): buy YES on every outcome when asks sum < $1 − fees (long); buy NO on every outcome when YES bids sum > $1 + fees (short).
 2. **Structural lock** — across the two series: winning in regulation implies advancing, so `ADVANCE YES(team)` + `GAME NO(team)` pays ≥ $1 in every branch (win-reg 100+0, advance-via-pens 100+100, out 0+100). Fires when the pair costs < $1 − fees. The penalties branch is a jackpot (both legs pay), so a structural trade's realized P&L is large on a tie-then-pens and ~the edge otherwise — always ≥ cost.
+3. **Upper-bound structural lock** — the mirror constraint (P(advance) ≤ P(win reg) + P(tie)): `GAME YES(team)` + `TIE` + `ADVANCE NO(team)` pays 100/100/200/100 across the four branches; fires when the advance book is overpriced vs the game book.
+4. **Maker-legged near-lock** *(signal, never booked)* — a long set that locks only if one leg rests at bid+1 at Kalshi's $0 maker fee; tracked as fill-or-expire paper trials measuring fill rate and realized edge (the empirical bridge to Phase 4's maker strategy). Locks are sized by executable depth from the WS ladders, and the report tracks per-kind opportunity persistence (lifetime of each lock).
 
 Components (in `arb/`, strict TDD, 37 tests green):
 - **Quote model + pairing** with the settlement-kind guard: regulation 3-way legs never mix with advance binaries when forming a complete set (different underlyings). Kalshi WC discovery reuses `probes/venues.py` (`KXWCGAME`, `KXWCADVANCE`).
@@ -139,7 +141,7 @@ Components (in `arb/`, strict TDD, 37 tests green):
 
 **Gate:** detector runs through **≥3 knockout matchdays**; `report` states whether intra-Kalshi arbs existed (count, edge distribution, persistence by kind) plus observed-spread context, and paper P&L. Outcome feeds the Phase 3/4 strategy choice.
 
-**Shelved (retained in repo):** Robinhood/Rothera spike (`research/phase2/robinhood-data-access.md`), Polymarket, and the cross-venue discrepancy detector — revive for a two-venue trial if Robinhood's Agentic MCP ships event contracts.
+**Shelved (retained in repo):** Robinhood/Rothera spike (`research/phase2/robinhood-data-access.md`) and Polymarket. **Un-shelved (2026-07-07):** the cross-venue detector — ForecastEx (IBKR's CFTC-regulated DCM, flat $0.01/contract fee) added as a second venue via `scan --forecastex` (TWS API through IB Gateway, read-only; needs an IBKR account + Forecast Contracts permission on Ritvik's side).
 
 ---
 

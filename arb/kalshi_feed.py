@@ -32,6 +32,26 @@ def _book_to_bid_ask(orderbook: dict) -> tuple[int | None, int | None]:
     return yes_bid, yes_ask
 
 
+def _fp_book_to_bid_ask(orderbook_fp: dict) -> tuple[int | None, int | None]:
+    """Current API shape (observed 2026-07-06): `orderbook_fp` ladders of
+    [price_dollars_str, size_str], e.g. ["0.5900", "121512.58"]."""
+    def cents(ladder) -> list[list[int]]:
+        return [[round(float(price) * 100), 0] for price, _size in (ladder or [])]
+    return _book_to_bid_ask({
+        "yes": cents(orderbook_fp.get("yes_dollars")),
+        "no": cents(orderbook_fp.get("no_dollars")),
+    })
+
+
+def _response_to_bid_ask(payload: dict) -> tuple[int | None, int | None]:
+    """Accept either the legacy `orderbook` or the current `orderbook_fp`."""
+    if payload.get("orderbook"):
+        return _book_to_bid_ask(payload["orderbook"])
+    if payload.get("orderbook_fp"):
+        return _fp_book_to_bid_ask(payload["orderbook_fp"])
+    return None, None
+
+
 class KalshiFeed:
     def __init__(self, base: str = KALSHI_PROD, rediscover_seconds: int = 1800):
         self.base = base
@@ -58,7 +78,7 @@ class KalshiFeed:
                                  params={"depth": 1})
             if r.status_code != 200:
                 continue
-            yes_bid, yes_ask = _book_to_bid_ask(r.json().get("orderbook") or {})
+            yes_bid, yes_ask = _response_to_bid_ask(r.json())
             quotes.append(Quote(
                 venue="kalshi", market_id=ticker, fixture=fixture, outcome=outcome,
                 kind=kind, yes_bid=yes_bid, yes_ask=yes_ask, ts=time.time(),

@@ -2,8 +2,11 @@
 planted structural lock -> both booked -> settle -> report shows locked P&L."""
 
 import json
+import pathlib
 import subprocess
 import sys
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
 def test_scan_settle_report_with_planted_locks(tmp_path):
@@ -22,7 +25,7 @@ def test_scan_settle_report_with_planted_locks(tmp_path):
     db = tmp_path / "paper.db"
     run = lambda *args: subprocess.run(
         [sys.executable, "-m", "arb", *args, "--db", str(db)],
-        capture_output=True, text=True, cwd="/home/user/repo",
+        capture_output=True, text=True, cwd=REPO_ROOT,
     )
 
     scan = run("scan", "--once", "--kalshi-csv", str(kalshi_csv))

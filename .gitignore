@@ -3,3 +3,6 @@ data/
 !data/*_summary.csv
 .venv/
 __pycache__/
+# secrets: Kalshi API key id + RSA private key live in .env / *.pem, never in git
+.env
+*.pem

@@ -41,6 +41,56 @@ def test_structural_lock_detected():
     }
 
 
+def ub_quotes():
+    # Advance market overpriced vs the game market: P(adv) must be <=
+    # P(win reg) + P(tie), so buy GAME YES(USA) 30 + TIE 25 + ADV NO(USA)
+    # (100-62=38) = 93 + fees (2+2+2) = 99 -> 1c edge.
+    # FRA numbers chosen so no other lock type fires alongside.
+    return [
+        q("USA", SettlementKind.ADVANCE_BINARY, 62, 64),
+        q("FRA", SettlementKind.ADVANCE_BINARY, 36, 40),
+        q("USA", SettlementKind.REGULATION_3WAY, 28, 30),
+        q("DRAW", SettlementKind.REGULATION_3WAY, 23, 25),
+        q("FRA", SettlementKind.REGULATION_3WAY, 44, 48),
+    ]
+
+
+def test_upper_bound_structural_lock_detected():
+    opps = find_opportunities(ub_quotes())
+    ub = [o for o in opps if o.kind == "arb_structural_ub"]
+    assert [o.kind for o in opps if o.kind.startswith("arb")] == ["arb_structural_ub"]
+    assert len(ub) == 1
+    assert ub[0].edge_cents == 1
+    sides = {(l.side, l.outcome, l.kind) for l in ub[0].legs}
+    assert sides == {
+        ("buy_yes", "USA", "3way"),
+        ("buy_yes", "DRAW", "3way"),
+        ("buy_no", "USA", "advance"),
+    }
+
+
+def test_upper_bound_lock_needs_all_three_legs():
+    quotes = [x for x in ub_quotes() if x.outcome != "DRAW"]  # no TIE ask
+    assert [o for o in find_opportunities(quotes) if o.kind == "arb_structural_ub"] == []
+
+
+def test_upper_bound_lock_settles_at_least_par_in_every_branch(tmp_path):
+    ledger = PaperLedger(tmp_path / "p.db", size=100)
+    opp = [o for o in find_opportunities(ub_quotes()) if o.kind == "arb_structural_ub"][0]
+    ledger.book(opp)
+    branches = {
+        "win_in_regulation": {"advance": "USA", "3way": "USA"},
+        "advance_via_pens": {"advance": "USA", "3way": "DRAW"},
+        "eliminated_after_draw": {"advance": "FRA", "3way": "DRAW"},
+        "eliminated_in_regulation": {"advance": "FRA", "3way": "FRA"},
+    }
+    pnls = {name: ledger.preview_settlement("2026-07-09", ["USA", "FRA"], winners)
+            for name, winners in branches.items()}
+    assert all(p > 0 for p in pnls.values()), pnls
+    # tie-then-OTHER-team-advances is this lock's jackpot branch
+    assert pnls["eliminated_after_draw"] > pnls["win_in_regulation"]
+
+
 def test_structural_mirror_never_fires():
     # GAME YES + ADVANCE NO has a zero-payoff branch (lose reg, advance on
     # pens is impossible for the OTHER leg combo... the mirror is not a lock)
