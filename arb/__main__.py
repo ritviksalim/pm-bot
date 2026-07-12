@@ -48,9 +48,32 @@ def _forecastex_quotes(args, kalshi_quotes) -> list:
     return args._fx_cache
 
 
+_ODDS_POLL_SECONDS = 30.0  # The Odds API is credit-metered; poll sparingly.
+
+
+def _oddsapi_quotes(args, kalshi_quotes) -> list:
+    """Merge-in The Odds API sportsbook prices (signal-only cross-venue
+    detection). Lazy: builds the feed from the fixtures Kalshi already tracks
+    and polls at most every _ODDS_POLL_SECONDS to conserve API credits."""
+    if not getattr(args, "oddsapi", False):
+        return []
+    if not hasattr(args, "_odds_feed"):
+        from arb.oddsapi_feed import OddsApiFeed, load_odds_api_key
+        fixtures = {(q.fixture.team_a, q.fixture.team_b): q.fixture.match_date
+                    for q in kalshi_quotes}
+        args._odds_feed = OddsApiFeed(fixtures, load_odds_api_key(),
+                                      regions=args.odds_regions)
+        args._odds_cache, args._odds_at = [], 0.0
+    if time.time() - args._odds_at >= _ODDS_POLL_SECONDS:
+        args._odds_cache, args._odds_at = args._odds_feed.get_quotes(), time.time()
+    return args._odds_cache
+
+
 def _evaluate(quotes, ledger, args, quiet: bool = False) -> None:
     ledger.log_scan(quotes)
-    opps = find_opportunities(quotes, discrepancy_threshold_cents=args.threshold)
+    opps = find_opportunities(
+        quotes, discrepancy_threshold_cents=args.threshold,
+        cross_venue_only=not args.include_intra_book)
     for opp in opps:
         ledger.log_opportunity(opp)
         line = (f"{opp.kind} {opp.fixture.key()} [{opp.settlement.value}] "
@@ -90,7 +113,8 @@ def _scan_ws(args, ledger) -> None:
 
     def on_books(books):
         quotes = books.quotes()
-        _evaluate(quotes + _forecastex_quotes(args, quotes), ledger, args, quiet=True)
+        merged = quotes + _forecastex_quotes(args, quotes) + _oddsapi_quotes(args, quotes)
+        _evaluate(merged, ledger, args, quiet=True)
 
     asyncio.run(stream_quotes(tickers, signer, on_books))
 
@@ -102,7 +126,8 @@ def cmd_scan(args) -> None:
         return
     while True:
         quotes = _gather(args)
-        _evaluate(quotes + _forecastex_quotes(args, quotes), ledger, args)
+        merged = quotes + _forecastex_quotes(args, quotes) + _oddsapi_quotes(args, quotes)
+        _evaluate(merged, ledger, args)
         if args.once:
             break
         time.sleep(args.interval)
@@ -156,11 +181,21 @@ def main() -> None:
                       help="also poll ForecastEx (IBKR) via IB Gateway and run"
                            " cross-venue detection (read-only; needs Gateway"
                            " running with API enabled)")
+    scan.add_argument("--oddsapi", action="store_true",
+                      help="also pull sportsbook prices from The Odds API"
+                           " (signal-only cross-venue discrepancies; needs"
+                           " ODDS_API_KEY in the environment or .env)")
+    scan.add_argument("--odds-regions", default="us",
+                      help="Odds API regions (comma-separated: us,us2,uk,eu,au)")
+    scan.add_argument("--include-intra-book", action="store_true",
+                      help="also surface single-venue (intra-book) locks;"
+                           " by default scan reports only inter-book"
+                           " (cross-venue) opportunities")
     scan.add_argument("--size", type=int, default=100, help="paper contracts per leg")
     scan.add_argument("--slippage", type=int, default=0, help="cents added per leg")
     scan.add_argument("--min-edge", type=int, default=1, help="min cents edge to book")
     scan.add_argument("--threshold", type=int, default=3,
-                      help="discrepancy alert cents (inert single-venue)")
+                      help="discrepancy alert cents (cross-venue)")
     scan.set_defaults(fn=cmd_scan)
 
     settle = sub.add_parser("settle", help="settle a fixture (auto from Kalshi, or manual)",

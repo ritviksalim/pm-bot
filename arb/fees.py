@@ -63,5 +63,9 @@ _TAKER = {
 
 
 def taker_fee_cents(venue: str, price_cents: int, count: int) -> int:
+    # Signal-only sportsbook prices (The Odds API) are never a booked leg;
+    # their margin lives in the odds, so there is no separate fee.
+    if venue.startswith("odds:"):
+        return 0
     # Unknown venues get the conservative 1c/contract cap.
     return _TAKER.get(venue, robinhood_fee_cents)(price_cents, count)

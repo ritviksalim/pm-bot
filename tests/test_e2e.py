@@ -1,5 +1,6 @@
-"""End-to-end (Kalshi-only): scan a CSV with a planted 3-way lock AND a
-planted structural lock -> both booked -> settle -> report shows locked P&L."""
+"""End-to-end (intra-book path): scan a CSV with a planted 3-way lock AND a
+planted structural lock -> both booked -> settle -> report shows locked P&L.
+Scan now defaults to inter-book only, so this exercises --include-intra-book."""
 
 import json
 import pathlib
@@ -28,7 +29,7 @@ def test_scan_settle_report_with_planted_locks(tmp_path):
         capture_output=True, text=True, cwd=REPO_ROOT,
     )
 
-    scan = run("scan", "--once", "--kalshi-csv", str(kalshi_csv))
+    scan = run("scan", "--once", "--include-intra-book", "--kalshi-csv", str(kalshi_csv))
     assert scan.returncode == 0, scan.stderr
     assert "arb_long" in scan.stdout
     assert "arb_structural" in scan.stdout

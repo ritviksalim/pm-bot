@@ -3,6 +3,8 @@ data/
 !data/*_summary.csv
 .venv/
 __pycache__/
+# runtime watcher output (pid + rolling log), never committed
+logs/
 # secrets: Kalshi API key id + RSA private key live in .env / *.pem, never in git
 .env
 *.pem

@@ -97,7 +97,36 @@ never guessed. **Verify the matcher against live contract descriptions on
 first connect** — the shapes in `arb/forecastex_feed.py` follow public
 ForecastTrader listings and may need a tweak.
 
+### Optional: The Odds API (sportsbook cross-venue signal)
+
+`scan --oddsapi` pulls fixed-odds sportsbook prices (DraftKings, FanDuel,
+BetMGM, ...) for the World Cup from [The Odds API](https://the-odds-api.com)
+and merges them as **signal-only** quotes. These books are *not*
+programmatically tradeable, so an `odds:*` quote can raise a cross-venue
+**discrepancy** against Kalshi but is never a booked leg (enforced in
+`arb/detect.py`).
+
+Normalization (`arb/oddsapi_feed.py`): each book's three-way decimal odds
+become implied probabilities, are **de-vigged** (divided by the overround so
+the set sums to ~100), then rounded to integer YES-cents — the same unit every
+other feed emits. A book has no order book, so it is stored as a zero-width
+point quote at its de-vigged fair probability.
+
+1. Get a free key at `the-odds-api.com` (500 credits/mo covers hours of
+   polling; `scan` polls at most every 30s to conserve credits).
+2. Add it to `.env` (gitignored, alongside the Kalshi creds):
+   ```bash
+   ODDS_API_KEY=<your key>
+   ```
+3. `python -m arb scan --watch --oddsapi` (add `--odds-regions us,uk` to widen).
+
 ## Commands
+
+By default `scan` reports **inter-book (cross-venue) opportunities only** —
+single-venue (intra-book) locks are suppressed. Pass `--include-intra-book`
+to also surface within-one-venue locks.
+
+```bash
 
 ```bash
 # watch live Kalshi WC books, book paper trades on any lock found
@@ -121,7 +150,9 @@ python -m arb report
 ```
 
 Flags: `--size 100` (paper contracts/leg), `--slippage 1` (pessimistic fill
-haircut per leg), `--min-edge 2` (only book ≥2¢ edges), `--db data/paper.db`.
+haircut per leg), `--min-edge 2` (only book ≥2¢ edges), `--db data/paper.db`,
+`--oddsapi` (+`--odds-regions`) merge sportsbook signal, `--include-intra-book`
+re-enable single-venue locks, `--threshold 3` cross-venue discrepancy cents.
 
 ## Reading the report
 

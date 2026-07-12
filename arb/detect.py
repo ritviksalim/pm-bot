@@ -24,6 +24,16 @@ from arb.fees import taker_fee_cents
 from arb.model import DRAW, Leg, Opportunity, Quote, SettlementKind
 from arb.pairing import group_quotes
 
+# Venues whose prices are data only, never programmatically tradeable
+# (fixed-odds sportsbooks surfaced via The Odds API). They may raise a
+# cross-venue *discrepancy* signal against an executable venue, but must
+# never become a leg of a booked lock.
+_SIGNAL_VENUE_PREFIX = "odds:"
+
+
+def _executable(q: Quote) -> bool:
+    return not q.venue.startswith(_SIGNAL_VENUE_PREFIX)
+
 
 @lru_cache(maxsize=None)
 def _fee1(venue: str, price_cents: int) -> int:
@@ -54,9 +64,16 @@ def _max_size(leg_qtys) -> int | None:
 def find_opportunities(
     quotes: list[Quote],
     discrepancy_threshold_cents: int = 3,
+    cross_venue_only: bool = False,
 ) -> list[Opportunity]:
+    """Detect locks (net-of-fee) and cross-venue discrepancy signals.
+
+    Locks are built only from executable venues (`odds:*` sportsbook prices
+    are signal-only and never a leg). With `cross_venue_only=True` the result
+    keeps only inter-book opportunities — every single-venue (intra-book) lock
+    is dropped."""
     opps: list[Opportunity] = []
-    opps.extend(_structural_locks(quotes))
+    opps.extend(_structural_locks([q for q in quotes if _executable(q)]))
     for (_, kind), group in group_quotes(quotes).items():
         fixture = group[0].fixture
         expected = fixture.expected_outcomes(kind)
@@ -65,6 +82,8 @@ def find_opportunities(
         best_ask: dict[str, Quote] = {}
         best_bid: dict[str, Quote] = {}
         for q in group:
+            if not _executable(q):
+                continue  # signal-only venues feed discrepancy, not locks
             if q.yes_ask is not None:
                 cur = best_ask.get(q.outcome)
                 if cur is None or q.yes_ask < cur.yes_ask:
@@ -176,6 +195,10 @@ def find_opportunities(
                     Leg(hi.venue, hi.market_id, outcome, "buy_no", 100 - hi.yes_bid, 0, kind.value),
                 )
                 opps.append(Opportunity("discrepancy", fixture, kind, legs, gap, 0, ts))
+
+    if cross_venue_only:
+        # Inter-book only: drop any opportunity whose legs sit on one venue.
+        opps = [o for o in opps if len({l.venue for l in o.legs}) >= 2]
     return opps
 
 
