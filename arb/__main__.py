@@ -48,13 +48,12 @@ def _forecastex_quotes(args, kalshi_quotes) -> list:
     return args._fx_cache
 
 
-_ODDS_POLL_SECONDS = 30.0  # The Odds API is credit-metered; poll sparingly.
-
-
 def _oddsapi_quotes(args, kalshi_quotes) -> list:
     """Merge-in The Odds API sportsbook prices (signal-only cross-venue
     detection). Lazy: builds the feed from the fixtures Kalshi already tracks
-    and polls at most every _ODDS_POLL_SECONDS to conserve API credits."""
+    and polls at most every --odds-interval seconds. The Odds API is
+    credit-metered (1 credit/poll), so this cadence is decoupled from the
+    Kalshi scan interval and defaults far slower to conserve the free tier."""
     if not getattr(args, "oddsapi", False):
         return []
     if not hasattr(args, "_odds_feed"):
@@ -64,7 +63,7 @@ def _oddsapi_quotes(args, kalshi_quotes) -> list:
         args._odds_feed = OddsApiFeed(fixtures, load_odds_api_key(),
                                       regions=args.odds_regions)
         args._odds_cache, args._odds_at = [], 0.0
-    if time.time() - args._odds_at >= _ODDS_POLL_SECONDS:
+    if time.time() - args._odds_at >= args.odds_interval:
         args._odds_cache, args._odds_at = args._odds_feed.get_quotes(), time.time()
     return args._odds_cache
 
@@ -187,6 +186,9 @@ def main() -> None:
                            " ODDS_API_KEY in the environment or .env)")
     scan.add_argument("--odds-regions", default="us",
                       help="Odds API regions (comma-separated: us,us2,uk,eu,au)")
+    scan.add_argument("--odds-interval", type=int, default=300,
+                      help="seconds between Odds API polls (credit-metered:"
+                           " 1 credit/poll; default 300 = ~288 credits/day)")
     scan.add_argument("--include-intra-book", action="store_true",
                       help="also surface single-venue (intra-book) locks;"
                            " by default scan reports only inter-book"
